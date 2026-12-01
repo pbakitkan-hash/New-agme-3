@@ -8,6 +8,8 @@ import re
 import signal
 import threading
 import random
+import gzip
+from collections import deque
 from urllib.parse import parse_qsl, quote
 from flask import Flask, request, jsonify
 from flask_cors import CORS
@@ -41,7 +43,215 @@ PROMO_OWNER_REWARD = 25          # ...а владелец кода получа�
 SNAP_KEYS = ("score", "energy", "level", "clicks", "freeAt", "nickAt", "subAt", "shareCredits", "refTickets",
              "inv", "ts", "grantSeen", "tkSeen", "shareSeen", "giftSeen", "resetSeen", "clearSeen")
 
+# ---------- защита: лимиты, каталог предметов, чистка данных, пришедших из игры ----------
+MAX_BC = float(os.environ.get('MAX_BC', '2000000'))                     # потолок баланса игрока
+UNKNOWN_ITEM_MAX = float(os.environ.get('UNKNOWN_ITEM_MAX', '3000'))     # макс. цена предмета, которого нет в каталоге
+INITDATA_MAX_AGE = int(os.environ.get('INITDATA_MAX_AGE', '172800'))     # сколько секунд жив вход из Telegram (0 — не проверять)
+BACKUP_HOURS = float(os.environ.get('BACKUP_HOURS', '24'))               # как часто бот сам присылает бэкап владельцу (0 — выключить)
+REF_MIN_ACTIONS = 3                    # реферал засчитывается, когда приглашённый сделал столько действий в игре
+REF_MIN_AGE_MS = 5 * 60 * 1000         # ...и прошло столько времени с его первого входа
+REF_DAILY_MAX = 20                     # не больше стольких рефералов в сутки на одного пригласившего
+IMG_RE = re.compile(r'^https://(i\.ibb\.co|files\.catbox\.moe)/[^\s"\'<>`\\]{1,250}$')
+
+CATALOG = {   # name -> (цена, иконка, картинка); собрано из index.html — при новых предметах обновить
+    'Noobini Pizzanini': (20.0, '🍕', ''),
+    'Noobini Santanini': (45.0, '🎅', ''),
+    'Skibidi Bot': (120.0, '🤖', ''),
+    'Golden Raccoon': (400.0, '👑', ''),
+    'Garama': (52.0, '🎁', 'https://i.ibb.co/jvNNf89p/Screenshot-20261013-024819.jpg'),
+    'Ketupat Kepat': (27.0, '🍙', 'https://i.ibb.co/fYnY2ZxL/IMG-20261102-132511-666.jpg'),
+    'La Grande Combinasion': (14.0, '🎰', ''),
+    '67': (12.0, '6️⃣', 'https://i.ibb.co/v6h0f083/IMG-1fe8f16a-7c5e-4fa8-901d-af86fa65153c.jpg'),
+    'Los Tralalelitos': (7.0, '🎸', 'https://i.ibb.co/DPd1xTKp/IMG-ba204a7f-f8ea-4180-b6ba-eb1ac1538da4.jpg'),
+    'Los Burritos': (4.0, '🌯', 'https://i.ibb.co/20HdNFX7/IMG-1cf33fa7-e466-4873-b3e9-8a330d95c1d9.jpg'),
+    'Bobrito Bandito': (25.0, '🦫', ''),
+    'Burbaloni Luliloli': (45.0, '🥥', ''),
+    'Brr Brr Patapim': (85.0, '🌳', ''),
+    'Chimpanzini Bananini': (140.0, '🍌', ''),
+    'Bombardiro Crocodilo': (380.0, '✈️', ''),
+    'Tralalero Tralala': (1400.0, '🦈', ''),
+    'Lirili Larila': (60.0, '🐘', ''),
+    'Ballerina Cappuccina': (110.0, '💃', ''),
+    'Frigo Camelo': (210.0, '🐪', ''),
+    'La Vaca Saturno Saturnita': (360.0, '🐄', ''),
+    'Graipuss Medussi': (900.0, '🐙', ''),
+    'Los Tralaleritos': (7000.0, '🎸', ''),
+    'Tacorillo Crocodillo': (35.0, '🐊', ''),
+    'Nachorilla': (110.0, '🦍', ''),
+    'Nacho Spyder': (250.0, '🕷️', ''),
+    'Burguro And Fryuro': (550.0, '🍔', ''),
+    'Los Amigos': (1100.0, '🌵', ''),
+    'Sammiggi Trakini': (4500.0, '🚚', ''),
+    'Svinina Bombardino': (25.0, '🐖', ''),
+    'Bombombini Gusini': (70.0, '🪿', ''),
+    'Kaboom Bombini': (600.0, '💥', ''),
+    'Atomic Bomba': (2500.0, '☢️', ''),
+    'Mega Bomba': (10000.0, '🌋', ''),
+    'Tung Tung Tung Sahur': (12.0, '🪵', ''),
+    'Cappuccino Assassino': (100.0, '☕', ''),
+    'Boneca Ambalabu': (4.0, '🐸', ''),
+    'Trulimero Trulicina': (8.0, '🐟', ''),
+    'Lucky Case': (150.0, '🍀', ''),
+    'La Lucky Combinasion': (50.0, '🎰', ''),
+    'Gold Gold Gold': (90.0, '🪙', ''),
+    'Cloverat Cerat': (170.0, '🐀', ''),
+    'Lucky And Money': (500.0, '💰', ''),
+    'Fishini Pescatini': (40.0, '🎣', ''),
+    'Orcalero Orcala': (90.0, '🐋', ''),
+    'Medusa Gelatini': (180.0, '🪼', ''),
+    'Golden Carpini': (400.0, '🐠', ''),
+    'Kraken Brainrotini': (10000.0, '🦑', ''),
+    'Beezini Honeyini': (30.0, '🐝', ''),
+    'Honeyo Bandito': (60.0, '🍯', ''),
+    'Waspo Stingatto': (130.0, '🐝', ''),
+    'Queen Beelerina': (360.0, '👸', ''),
+    'Hive Tralala': (900.0, '🏆', ''),
+    'Golden Beezilla': (9000.0, '🌟', ''),
+    'Glitchini Bytini': (40.0, '💾', ''),
+    'Pixel Phishini': (80.0, '🖥️', ''),
+    'Trojan Horsini': (150.0, '🐴', ''),
+    'Matrix Cappuccino': (330.0, '☕', ''),
+    'Zero-Day Tralala': (800.0, '🦈', ''),
+    'Root Admin Sahur': (6000.0, '👑', ''),
+    'Lollipopi Sweetini': (14.0, '🍭', ''),
+    'Gumdrop Bandito': (30.0, '🍬', ''),
+    'Cupcake Assassino': (70.0, '🧁', ''),
+    'Donuto Tralala': (160.0, '🍩', ''),
+    'Candy Crocodilo': (450.0, '🐊', ''),
+    'Sugar Kraken': (4000.0, '🦑', ''),
+    'Strawberry Elephant': (48230.0, '🐘', 'https://i.ibb.co/twbVrfzB/IMG-20261102-132436-035.jpg'),
+    '10 Coins': (10.0, '🪙', 'https://i.ibb.co/5xg7ZFhY/file-00000000230481f49cf959cac09bc978.png'),
+    'Meowl': (22150.0, '🦉', 'https://i.ibb.co/S7J83VDZ/IMG-20261102-132431-952.jpg'),
+    'Skibidi Toilet': (17880.0, '🚽', 'https://i.ibb.co/YFgNZfWF/IMG-20261102-132430-107.jpg'),
+    'Dragon Cannelloni': (955.0, '🐉', 'https://i.ibb.co/C3zH1Z5T/IMG-4ffa8d88-2812-4b10-8046-131a85bd0a3d.jpg'),
+}
+EXTRA = {}                             # предметы, выданные ботом (админ «выдать»): name -> {"sellPrice", "icon", "img"}
+
+
+def safe_text(s, n):
+    """Короткий безопасный текст: без угловых скобок, кавычек и обратного слэша — такое нельзя вставлять в страницу."""
+    return re.sub(r'[<>"`\\]', '', str(s if s is not None else ''))[:n].strip()
+
+
+def item_info(name):
+    c = CATALOG.get(name)
+    if c:
+        return {"sellPrice": c[0], "icon": c[1], "img": c[2]}
+    return EXTRA.get(name)
+
+
+def canon_item(it, old=None, lenient=False):
+    """Предмет из присланного инвентаря -> чистая копия. (None, False) — выбросить; True — предмета нет в каталоге.
+    old — что уже лежало у игрока на сервере (старые предметы не выбрасываем); lenient — при загрузке базы ничего не выбрасываем."""
+    if not isinstance(it, dict):
+        return None, False
+    name = safe_text(it.get("name"), 40)
+    if not name:
+        return None, False
+    info = item_info(name)
+    if info:
+        out = {"name": name, "icon": info["icon"], "sellPrice": info["sellPrice"]}
+        if info.get("img"):
+            out["img"] = info["img"]
+        return out, False
+    try:
+        p = float(it.get("sellPrice"))
+    except Exception:
+        return None, False
+    if not (0 <= p <= 1e9):
+        return None, False
+    if p > UNKNOWN_ITEM_MAX and not lenient and not (old and (name, round(p, 2)) in old):
+        return None, False                    # новый дорогой предмет вне каталога — подделка
+    out = {"name": name, "icon": safe_text(it.get("icon") or "🎁", 8) or "🎁", "sellPrice": round(p, 2)}
+    img = it.get("img")
+    if isinstance(img, str) and IMG_RE.match(img):
+        out["img"] = img
+    return out, True
+
+
+def canon_inv(inv, old_inv=None, lenient=False):
+    out, unknown = [], 0
+    old = {(i.get("name"), round(float(i.get("sellPrice") or 0), 2)) for i in (old_inv or []) if isinstance(i, dict)} if old_inv else None
+    for it in (inv if isinstance(inv, list) else [])[:500]:
+        c, u = canon_item(it, old, lenient)
+        if c:
+            out.append(c)
+            unknown += 1 if u else 0
+    return out, unknown
+
+
+def inv_value(inv):
+    return sum(float(i.get("sellPrice") or 0) for i in (inv or []) if isinstance(i, dict))
+
+
+def sanitize_snap(snap, rec):
+    """Снимок игрока из игры: чистим предметы, ограничиваем числа, не даём откатить таймеры. Возвращает (снимок, сколько странностей)."""
+    snap, odd = dict(snap), 0
+    if "inv" in snap:
+        snap["inv"], odd = canon_inv(snap["inv"], rec.get("inv"))
+    if "score" in snap:
+        v = snap["score"]
+        if v < 0:
+            snap["score"] = 0
+        elif v > MAX_BC:
+            snap["score"] = MAX_BC
+            odd += 1
+        else:
+            snap["score"] = round(v, 2)
+    for k in ("energy", "level", "clicks", "shareCredits", "refTickets"):
+        if k in snap:
+            snap[k] = max(0, min(1e9, snap[k]))
+    if "refTickets" in snap:                                   # билеты выдаёт только бот: больше полученных не бывает (+ небольшой запас)
+        snap["refTickets"] = min(snap["refTickets"], rec.get("tkT", 0) + 10)
+    if "shareCredits" in snap:
+        snap["shareCredits"] = min(snap["shareCredits"], 3)
+    for k in ("freeAt", "nickAt", "subAt"):                    # таймер бесплатных кейсов нельзя отмотать назад, пока он идёт
+        if k in snap and snap[k] < rec.get(k, 0) and rec.get(k, 0) > now_ms():
+            snap[k] = rec[k]
+    return snap, odd
+
+
+def wealth(rec):
+    return float(rec.get("score", 0)) + float(rec.get("grantT", 0)) - float(rec.get("grantSeen", 0)) + inv_value(rec.get("inv"))
+
+
+def wealth_after(rec, snap):
+    sc = snap.get("score", rec.get("score", 0))
+    gs = snap.get("grantSeen", rec.get("grantSeen", 0))
+    inv = snap.get("inv", rec.get("inv"))
+    return float(sc) + float(rec.get("grantT", 0)) - float(gs) + inv_value(inv)
+
+
+# --- лимиты запросов (на игрока и адрес) ---
+RATE = {"/api/sync": (90, 60), "/api/poll": (40, 60), "/api/promo": (10, 60), "/api/promo/new": (5, 60), "/api/promo/del": (10, 60),
+        "/api/drop": (20, 60), "/api/profile": (30, 60), "/api/check": (20, 60), "/api/invoice": (10, 60), "/api/share": (10, 60),
+        "/api/shared": (10, 60)}
+RATE_HITS = {}
+rate_lock = threading.Lock()
+FAILS = {}                              # неверные промокоды: uid -> время попыток
+
+
+def rate_ok(uid, path):
+    lim = RATE.get(path)
+    if not lim:
+        return True
+    n, w = lim
+    t = time.time()
+    with rate_lock:
+        if len(RATE_HITS) > 20000:
+            for k in [k for k, q in RATE_HITS.items() if not q or t - q[-1] > w]:
+                del RATE_HITS[k]
+        q = RATE_HITS.setdefault((uid, path), deque())
+        while q and t - q[0] > w:
+            q.popleft()
+        if len(q) >= n:
+            return False
+        q.append(t)
+        return True
+
+
 app = Flask(__name__)
+app.config['MAX_CONTENT_LENGTH'] = 256 * 1024      # запрос больше 256 КБ отбрасывается
 CORS(app)
 
 http = requests.Session()        # одно соединение на все запросы — быстрее
@@ -49,7 +259,6 @@ http.mount('https://', requests.adapters.HTTPAdapter(pool_connections=10, pool_m
 known_ids = set()
 CHECK = {}                       # кэш проверки подписки (45 сек) — не дёргаем Telegram каждый раз
 PREP = {}                        # готовое сообщение для друзей (10 мин) — окно отправки открывается мгновенно
-users_db = {}
 
 # ---------- ВСЕ данные игроков живут в памяти бота (мгновенно); npoint — только копия на диск ----------
 state_lock = threading.RLock()
@@ -60,6 +269,7 @@ META = {"closed": False}         # сервер закрыт для всех (к
 TOP = {}                         # лучший дроп дня
 GIVE = {"entries": [], "winner": None, "max": 5000, "min_stars": 50}   # розыгрыш Garama среди пополнивших от 50 ⭐
 GARAMA_IMG = "https://i.ibb.co/jvNNf89p/Screenshot-20261013-024819.jpg"
+HEALTH_CACHE = {"t": 0.0, "kb": 0}
 S = {"loaded": False, "dirty": False, "last_save": 0.0, "empty_seen": False, "feedV": 0}
 
 
@@ -98,6 +308,12 @@ def migrate(rec):
         if not gift.get("n"):
             rec["giftN"] = rec.get("giftN", 0) + 1
             gift["n"] = rec["giftN"]
+    if rec.get("ref") and "refDone" not in rec:
+        rec["refDone"] = True            # реферал из старой версии уже был засчитан
+    if isinstance(rec.get("inv"), list):
+        rec["inv"] = canon_inv(rec["inv"], lenient=True)[0]     # при загрузке ничего не выбрасываем, только чистим поля
+    if isinstance(rec.get("score"), (int, float)):
+        rec["score"] = max(0, min(MAX_BC, rec["score"]))
     return rec
 
 
@@ -204,6 +420,8 @@ def load_state():
         TOP.clear()
         TOP.update(meta.get("top") or {})
         GIVE.update(meta.get("give") or {})
+        EXTRA.clear()
+        EXTRA.update(meta.get("extra") or {})
         for old in [k for k in PROMOS if k.lower() in ("uuu", "admin1000")]:      # удаляем старые промокоды
             del PROMOS[old]
             promos = None
@@ -214,33 +432,54 @@ def load_state():
     print(f"база загружена ({'Atlas' if DB is not None else 'npoint'}): {len(USERS)} игроков, {len(PROMOS)} промокодов")
 
 
+def write_ops(coll, keys, ops):
+    """Пишет пачку документов; возвращает ID тех, что не записались (если сломалась вся связь — исключение)."""
+    if not ops:
+        return set()
+    try:
+        DB[coll].bulk_write(ops, ordered=False)
+        return set()
+    except Exception as e:
+        errs = (getattr(e, "details", None) or {}).get("writeErrors")
+        if not errs:
+            raise
+        return {keys[x["index"]] for x in errs}
+
+
 def flush_mongo():
     """Записывает в Atlas только изменившиеся документы."""
     with state_lock:
         entries = [("__promos__", {"id": "__promos__", "codes": PROMOS}),
                    ("__feed__", {"id": "__feed__", "items": FEED}),
-                   ("__meta__", {"id": "__meta__", "closed": META["closed"], "top": TOP, "give": GIVE})]
+                   ("__meta__", {"id": "__meta__", "closed": META["closed"], "top": TOP, "give": GIVE, "extra": EXTRA})]
         entries += [(uid, u) for uid, u in USERS.items()]
         dumped = [(k, doc_json(v)) for k, v in entries]      # под замком — только сериализация, быстро
         S["dirty"] = False
-    ops_meta, ops_users, new_hash = [], [], {}
+    ops_meta, ops_users, keys_meta, keys_users, new_hash = [], [], [], [], {}
     for key, js in dumped:
         h = doc_hash(js)
         if DOC_HASH.get(key) == h:
             continue
         doc = json.loads(js)
         doc["_id"] = key
-        (ops_meta if key in META_IDS else ops_users).append(ReplaceOne({"_id": key}, doc, upsert=True))
+        if key in META_IDS:
+            ops_meta.append(ReplaceOne({"_id": key}, doc, upsert=True))
+            keys_meta.append(key)
+        else:
+            ops_users.append(ReplaceOne({"_id": key}, doc, upsert=True))
+            keys_users.append(key)
         new_hash[key] = h
-    if ops_users:
-        DB["users"].bulk_write(ops_users, ordered=False)
-    if ops_meta:
-        DB["meta"].bulk_write(ops_meta, ordered=False)
+    failed = write_ops("users", keys_users, ops_users) | write_ops("meta", keys_meta, ops_meta)
+    for k in failed:                         # не записался только этот документ: остальные считаем записанными
+        new_hash.pop(k, None)
+        print("документ не записался в Atlas:", k)
+    if failed:
+        S["dirty"] = True
     if not STATE_FLAG["set"]:                # отметка «перенос сделан»: после неё пустой Atlas больше не заполняется из npoint
         DB["meta"].replace_one({"_id": "__state__"}, {"_id": "__state__", "migrated": True}, upsert=True)
         STATE_FLAG["set"] = True
     DOC_HASH.update(new_hash)
-    return len(ops_users) + len(ops_meta)
+    return len(ops_users) + len(ops_meta) - len(failed)
 
 
 def flush_now():
@@ -248,9 +487,13 @@ def flush_now():
         if DB is not None:
             flush_mongo()
             S["last_save"] = time.time()
+            if os.environ.get('WIPE_NPOINT') == '1' and STATE_FLAG["set"] and not S.get("wiped"):
+                save_npoint([])              # старая публичная копия базы больше не нужна: Atlas уже всё хранит
+                S["wiped"] = True
+                print("npoint очищен")
             return
         with state_lock:
-            arr = [{"id": "__promos__", "codes": copy.deepcopy(PROMOS)}, {"id": "__feed__", "items": list(FEED)}, {"id": "__meta__", "closed": META["closed"], "top": dict(TOP), "give": GIVE}] \
+            arr = [{"id": "__promos__", "codes": copy.deepcopy(PROMOS)}, {"id": "__feed__", "items": list(FEED)}, {"id": "__meta__", "closed": META["closed"], "top": dict(TOP), "give": GIVE, "extra": EXTRA}] \
                   + [copy.deepcopy(u) for u in USERS.values()]
             S["dirty"] = False
         h = hashlib.md5(json.dumps(arr, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
@@ -279,6 +522,97 @@ def persist_loop():
             time.sleep(1.5)
 
 
+def find_users(t):
+    """Игроки по ID или @нику. Вызывать под state_lock."""
+    t = str(t or "").strip()
+    if not t:
+        return []
+    if t.lstrip("-").isdigit():
+        u = USERS.get(int(t))
+        return [u] if u else []
+    low = t.lstrip("@").lower()
+    return [u for u in USERS.values() if (u.get("username") or "").lower() == low]
+
+
+def ban_cmd(chat_id, rest, unban=False):
+    """/ban @ник|ID [причина] и /unban @ник|ID — только для владельца."""
+    target, _, reason = rest.partition(" ")
+    reason = safe_text(reason, 100)
+    notify = None
+    with state_lock:
+        if not target:
+            last = sorted((u for u in USERS.values() if isinstance(u.get("id"), int)), key=lambda u: u.get("seen", 0), reverse=True)[:5]
+            lst = "\n".join(f"• @{u.get('username')} — {u['id']}" for u in last) or "пока никого"
+            msg = ("Укажите игрока: /unban @ник или /unban ID" if unban else "Укажите игрока: /ban @ник причина или /ban ID причина") + f"\n\nПоследние заходившие:\n{lst}"
+        elif target.lstrip("-").isdigit() and int(target) == OWNER_ID:
+            msg = "Себя банить нельзя."
+        else:
+            found = find_users(target)
+            if not found:
+                msg = "Игрок не найден. Проверьте ник или ID."
+            elif len(found) > 1:
+                msg = "Найдено несколько, укажите ID:\n" + "\n".join(f"• @{u.get('username')} — {u['id']}" for u in found[:10])
+            else:
+                u = found[0]
+                label = f"@{u.get('username')} ({u['id']})"
+                if u["id"] == OWNER_ID:
+                    msg = "Себя банить нельзя."
+                elif unban:
+                    if u.pop("banned", None):
+                        add_log(u, "✅ Разбан", 0, src="s")
+                        mark()
+                        msg = f"✅ {label} разблокирован."
+                        notify = (u["id"], "✅ Ваш аккаунт разблокирован.")
+                    else:
+                        msg = f"{label} не был заблокирован."
+                else:
+                    u["banned"] = {"t": now_ms(), "why": reason}
+                    add_log(u, "🚫 Бан" + (f": {reason}" if reason else ""), 0, src="s")
+                    FEED[:] = [f for f in FEED if f.get("id") != u["id"]]
+                    if TOP.get("id") == u["id"]:
+                        TOP.clear()
+                    mark()
+                    msg = f"🚫 {label} заблокирован." + (f" Причина: {reason}" if reason else "")
+                    notify = (u["id"], "🚫 Ваш аккаунт заблокирован." + (f" Причина: {reason}" if reason else ""))
+    tg("sendMessage", chat_id=chat_id, text=msg)
+    if notify:
+        tg("sendMessage", chat_id=notify[0], text=notify[1])
+
+
+def banlist_cmd(chat_id):
+    with state_lock:
+        rows = [f"• @{u.get('username')} — {u['id']}" + (f" ({u['banned'].get('why')})" if (u.get("banned") or {}).get("why") else "")
+                for u in USERS.values() if u.get("banned")]
+    tg("sendMessage", chat_id=chat_id, text=("🚫 Заблокированы:\n" + "\n".join(rows[:40])) if rows else "Заблокированных нет.")
+
+
+def send_backup(chat_id):
+    """Вся база одним файлом (.json.gz) — в личку владельцу."""
+    with state_lock:
+        arr = [{"id": "__promos__", "codes": copy.deepcopy(PROMOS)}, {"id": "__feed__", "items": list(FEED)},
+               {"id": "__meta__", "closed": META["closed"], "top": dict(TOP), "give": copy.deepcopy(GIVE), "extra": copy.deepcopy(EXTRA)}] \
+              + [copy.deepcopy(u) for u in USERS.values()]
+        n = len(USERS)
+    raw = json.dumps(arr, ensure_ascii=False, default=str).encode("utf-8")
+    gz = gzip.compress(raw)
+    stamp = time.strftime("%Y%m%d_%H%M", time.gmtime())
+    r = http.post(f"{TELEGRAM_API_URL}/sendDocument", data={
+        "chat_id": chat_id, "caption": f"💾 Бэкап {stamp} UTC: игроков {n}, {len(raw) / 1048576:.1f} МБ (сжато {len(gz) / 1048576:.1f} МБ)"},
+        files={"document": (f"backup_{stamp}.json.gz", gz)}, timeout=60)
+    if not r.ok:
+        print("бэкап не отправлен:", r.status_code, r.text[:200])
+
+
+def backup_loop():
+    while BACKUP_HOURS > 0:
+        time.sleep(BACKUP_HOURS * 3600)
+        try:
+            if S["loaded"]:
+                send_backup(OWNER_ID)
+        except Exception as e:
+            print("бэкап:", e)
+
+
 def wait_loaded(timeout=8.0):
     t = time.time()
     while not S["loaded"] and time.time() - t < timeout:
@@ -292,7 +626,7 @@ def game_url():
     if not api:
         return WEB_APP_URL
     sep = '&' if '?' in WEB_APP_URL else '?'
-    return f"{WEB_APP_URL}{sep}api={quote(api, safe='')}&v=13"
+    return f"{WEB_APP_URL}{sep}api={quote(api, safe='')}&v=14"
 
 
 @app.route('/')
@@ -311,26 +645,16 @@ def api_health():
     """Открой в браузере https://ТВОЙ-СЕРВИС.onrender.com/api/health — покажет, что работает, а что нет."""
     out = {"bot": "ok", "storage": "mongo" if DB is not None else "npoint", "loaded": S["loaded"], "closed": META["closed"],
            "players": len(USERS), "promos": len(PROMOS), "dirty": S["dirty"], "savedAgo": int(time.time() - S["last_save"]) if S["last_save"] else None, "banner": None}
-    with state_lock:
-        out["dbKB"] = round(len(json.dumps(USERS, ensure_ascii=False, default=str).encode("utf-8")) / 1024)    # размер всех игроков, КБ
+    if time.time() - HEALTH_CACHE["t"] > 60:                  # подсчёт тяжёлый — не чаще раза в минуту
+        with state_lock:
+            HEALTH_CACHE["kb"] = round(len(json.dumps(USERS, ensure_ascii=False, default=str).encode("utf-8")) / 1024)    # размер всех игроков, КБ
+        HEALTH_CACHE["t"] = time.time()
+    out["dbKB"] = HEALTH_CACHE["kb"]
     try:
         out["banner"] = http.get(SHARE_IMAGE, timeout=8).status_code     # 200 = картинка на месте
     except Exception as e:
         out["banner"] = str(e)[:80]
     return jsonify(out)
-
-
-@app.route('/api/user/<int:user_id>', methods=['GET', 'POST'])
-def handle_user(user_id):
-    if request.method == 'GET':
-        user_data = users_db.get(user_id, {"balance": 150.0, "inventory": []})
-        return jsonify(user_data)
-    elif request.method == 'POST':
-        data = request.json
-        if data:
-            users_db[user_id] = data
-            return jsonify({"status": "success", "saved": data})
-        return jsonify({"status": "error", "message": "No data provided"}), 400
 
 
 # ---------- работа с записями игроков ----------
@@ -351,7 +675,11 @@ def get_rec(user):
 def compute_inc(rec, seen):
     """Что игрок ещё не забрал: счётчики растут только вверх, игра хранит «забрал до …» — повтор запроса безопасен."""
     seen = seen if isinstance(seen, dict) else {}
-    isn = lambda k: int(seen.get(k) or 0)
+    def isn(k):
+        try:
+            return max(int(seen.get(k) or 0), int(rec.get(k) or 0))
+        except Exception:
+            return int(rec.get(k) or 0)
     g, t, s, n = rec.get("grantT", 0), rec.get("tkT", 0), rec.get("shareT", 0), rec.get("giftN", 0)
     rs, cs = rec.get("resetT", 0), rec.get("clearT", 0)
     return {"grantT": g, "tkT": t, "shareT": s, "giftN": n, "resetT": rs, "clearT": cs,
@@ -395,6 +723,22 @@ def clean_snap(s):
 
 
 def redeem_code(user, code):
+    """Обёртка: не больше 8 неверных кодов за 10 минут (защита от перебора)."""
+    uid, t = user["id"], time.time()
+    with state_lock:
+        q = FAILS.setdefault(uid, deque())
+        while q and t - q[0] > 600:
+            q.popleft()
+        if len(q) >= 8:
+            return {"err": "Слишком много неверных попыток — подождите 10 минут"}
+    res = _redeem_code(user, code)
+    if res.get("err") == "Промокод не найден":
+        with state_lock:
+            FAILS.setdefault(uid, deque()).append(t)
+    return res
+
+
+def _redeem_code(user, code):
     """Промокод (из игры и из чата): мгновенно, в памяти. Возвращает {"reward": n} или {"err": текст}."""
     uid = user["id"]
     with state_lock:
@@ -409,6 +753,13 @@ def redeem_code(user, code):
         if info.get("max") and len(info.get("usedBy", [])) >= info["max"]:
             return {"err": "Промокод закончился"}
         rec = get_rec(user)
+        rd, day = rec.get("redeemDay") or {}, int(time.time() // 86400)
+        if rd.get("d") != day:
+            rd = {"d": day, "n": 0}
+        if rd["n"] >= 10 and uid != OWNER_ID:
+            return {"err": "Лимит промокодов на сегодня исчерпан"}
+        rd["n"] += 1
+        rec["redeemDay"] = rd
         rec["grantT"] = round(rec.get("grantT", 0) + info["reward"], 2)
         add_log(rec, f"Промокод {key}", info["reward"], src="s")
         info.setdefault("usedBy", []).append(uid)
@@ -444,12 +795,38 @@ def register_referral(user, payload):
             return
         rec = get_rec(user)
         rec["ref"] = inviter_id
-        inviter["tkT"] = inviter.get("tkT", 0) + 1
-        inviter["refCount"] = inviter.get("refCount", 0) + 1
+        rec["refDone"] = False               # билет пригласившему — когда друг реально начнёт играть (см. maybe_credit_ref)
         mark()
     known_ids.add(uid)
     tg("sendMessage", chat_id=inviter_id,
-       text=f"🎉 По вашей ссылке пришёл @{name_of(user)}! Вам начислен 🎟️ билет на реферальный кейс.")
+       text=f"👋 По вашей ссылке пришёл @{name_of(user)}. Билет 🎟️ на реферальный кейс придёт, когда он начнёт играть.")
+
+
+def maybe_credit_ref(rec):
+    """Вызывать под state_lock. Засчитывает реферала, когда приглашённый начал играть. Возвращает (кому, текст) или None."""
+    inv_id = rec.get("ref")
+    if not inv_id or rec.get("refDone"):
+        return None
+    if rec.get("txN", 0) < REF_MIN_ACTIONS or now_ms() - rec.get("first", now_ms()) < REF_MIN_AGE_MS:
+        return None
+    inviter = USERS.get(inv_id)
+    if inviter is None:
+        rec["refDone"] = True
+        return None
+    day = int(time.time() // 86400)
+    d = inviter.get("refDay") or {}
+    if d.get("d") != day:
+        d = {"d": day, "n": 0}
+    if d["n"] >= REF_DAILY_MAX:
+        return None
+    d["n"] += 1
+    inviter["refDay"] = d
+    rec["refDone"] = True
+    inviter["tkT"] = inviter.get("tkT", 0) + 1
+    inviter["refCount"] = inviter.get("refCount", 0) + 1
+    add_log(inviter, f"Реферал @{rec.get('username')} начал играть: билет", 0, src="s")
+    mark()
+    return inv_id, f"🎉 По вашей ссылке пришёл @{rec.get('username')} и начал играть! Вам начислен 🎟️ билет на реферальный кейс."
 
 
 def grant_share(user, via_inline):
@@ -457,7 +834,7 @@ def grant_share(user, via_inline):
     with state_lock:
         rec = get_rec(user)
         t = now_ms()
-        if t >= rec.get("freeAt", 0):
+        if t >= rec.get("freeAt", 0) and t - rec.get("lastShare", 0) >= SHARE_COOLDOWN_MS:
             rec["lastShare"] = t
             if via_inline:               # через игру кредит выдаёт сама игра (в ответе), через inline — копим счётчик
                 rec["shareT"] = rec.get("shareT", 0) + 1
@@ -476,6 +853,8 @@ def verify_init_data(init_data):
         secret = hmac.new(b"WebAppData", TOKEN.encode(), hashlib.sha256).digest()
         calc = hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()
         if got and hmac.compare_digest(calc, got):
+            if INITDATA_MAX_AGE and abs(time.time() - int(pairs.get("auth_date", 0))) > INITDATA_MAX_AGE:
+                return None                      # слишком старый вход: пусть откроют игру заново
             return json.loads(pairs["user"])
     except Exception as e:
         print("initData error:", e)
@@ -490,6 +869,11 @@ def auth():
         return data, None, (jsonify({"error": "unauthorized"}), 403)
     if not S["loaded"]:
         return data, user, (jsonify({"error": "loading"}), 503)
+    brec = USERS.get(user["id"])
+    if brec and brec.get("banned") and user["id"] != OWNER_ID:
+        return data, user, (jsonify({"error": "banned", "banned": True, "reason": (brec["banned"] or {}).get("why", "")}), 403)
+    if user["id"] != OWNER_ID and not rate_ok(user["id"], request.path):
+        return data, user, (jsonify({"error": "rate"}), 429)
     if META["closed"] and user["id"] != OWNER_ID and request.path not in ("/api/sync", "/api/poll"):
         return data, user, (jsonify({"error": "closed", "closed": True}), 503)
     return data, user, None
@@ -502,9 +886,11 @@ def api_sync():
     if err:
         return err
     snap = clean_snap(data.get("snap"))
+    notify = None
     with state_lock:
         rec = get_rec(user)
         rec["username"], rec["seen"] = name_of(user), now_ms()
+        snap, odd = sanitize_snap(snap, rec)
         out = {"ok": True}
         adopt = False
         if data.get("first"):            # первый вход с этого устройства: берём из базы, если у нас пусто или там свежее
@@ -521,6 +907,11 @@ def api_sync():
             if snap.get("clearSeen", 0) < rec.get("clearT", 0):
                 snap.pop("inv", None)
             if any(rec.get(k) != v for k, v in snap.items()):
+                if "score" in snap or "inv" in snap:        # резкий рост богатства — только помечаем для владельца, ничего не откатываем
+                    old_w, new_w = wealth(rec), wealth_after(rec, snap)
+                    if (odd or (new_w > 10000 and new_w - old_w > max(3000, 4 * old_w))) and now_ms() - rec.get("susT", 0) > 600000:
+                        rec["sus"], rec["susT"] = rec.get("sus", 0) + 1, now_ms()
+                        add_log(rec, f"⚠ подозрительно: богатство {old_w:.0f} → {new_w:.0f}" + (" (есть предметы вне каталога/лимит)" if odd else ""), new_w - old_w, src="s")
                 rec.update(snap)
                 mark()
         have = {(r.get("t"), r.get("x")) for r in rec.get("log") or []}
@@ -534,14 +925,18 @@ def api_sync():
                 continue
             have.add((row["t"], row["x"]))
             rec.setdefault("log", []).append(row)
+            rec["txN"] = rec.get("txN", 0) + 1
             added = True
         if added:
             rec["log"].sort(key=lambda r: r.get("t", 0))
             del rec["log"][:-LOG_KEEP]
             mark()
+        notify = maybe_credit_ref(rec)
         out["inc"] = compute_inc(rec, rec if adopt else snap)
         out.update(extras(user, rec, data))
-        return jsonify(out)
+    if notify:
+        threading.Thread(target=tg, args=("sendMessage",), kwargs={"chat_id": notify[0], "text": notify[1]}, daemon=True).start()
+    return jsonify(out)
 
 
 @app.route('/api/poll', methods=['POST'])
@@ -583,11 +978,18 @@ def api_promo_new():
         reward, mx = round(float(data.get("reward")), 2), int(data.get("max"))
     except Exception:
         return jsonify({"err": "Заполните монеты и число активаций"})
-    if not (1 <= reward <= 1000000) or not (1 <= mx <= 1000):
-        return jsonify({"err": "Монеты: 1–1 000 000, активации: 1–1000"})
+    if not (1 <= reward <= 10000) or not (1 <= mx <= 200):
+        return jsonify({"err": "Монеты: 1–10 000, активации: 1–200"})
     cost = round(reward * mx, 2)
+    if cost > 50000 and user["id"] != OWNER_ID:
+        return jsonify({"err": "Общая сумма промокода не больше 50 000 BC"})
     with state_lock:
         rec = get_rec(user)
+        if user["id"] != OWNER_ID:
+            if rec.get("txN", 0) < 10 or now_ms() - rec.get("first", now_ms()) < 30 * 60 * 1000:
+                return jsonify({"err": "Промокоды можно создавать после 30 минут игры"})
+            if now_ms() - rec.get("promoNewT", 0) < 10 * 60 * 1000:
+                return jsonify({"err": "Новый промокод — раз в 10 минут"})
         if len(my_promos(user["id"])) >= 5:
             return jsonify({"err": "Не больше 5 своих промокодов"})
         if find_code(code):
@@ -597,6 +999,7 @@ def api_promo_new():
             return jsonify({"err": f"Не хватает монет: нужно {cost} BC"})
         rec["grantT"] = round(rec.get("grantT", 0) - cost, 2)
         PROMOS[code] = {"reward": reward, "max": mx, "owner": user["id"], "ownerReward": 0, "usedBy": [], "funded": True}
+        rec["promoNewT"] = now_ms()
         mark()
         return jsonify({"ok": True, "inc": compute_inc(rec, data.get("seen")), "myPromos": my_promos(user["id"])})
 
@@ -631,7 +1034,7 @@ def api_profile():
         return jsonify({"err": "Игрок не найден"})
     with state_lock:
         rec = USERS.get(uid)
-        if rec is None:
+        if rec is None or (uid != user["id"] and user["id"] != OWNER_ID and uid not in {f.get("id") for f in FEED} and TOP.get("id") != uid):
             return jsonify({"err": "Игрок не найден"})
         inv = rec.get("inv") or []
         return jsonify({"id": uid, "username": rec.get("username"),
@@ -650,7 +1053,12 @@ def api_drop():
         rec = get_rec(user)
         for d in (data.get("drops") or [])[:10]:
             try:
-                row = {"n": str(d["n"])[:40], "i": str(d.get("i") or "🎁")[:8], "p": float(d["p"]), "c": str(d.get("c", ""))[:30], "s": str(d.get("s", ""))[:40], "m": str(d.get("m", ""))[:200], "t": now_ms()}
+                nm = safe_text(d["n"], 40)
+                info = item_info(nm)
+                if not info:
+                    continue                      # предмета нет в каталоге — в общую ленту не пускаем
+                m = info.get("img") or (d.get("m") if isinstance(d.get("m"), str) and IMG_RE.match(d["m"]) else "")
+                row = {"n": nm, "i": info["icon"], "p": info["sellPrice"], "c": safe_text(d.get("c", ""), 30), "s": safe_text(d.get("s", ""), 40), "m": m, "t": now_ms()}
             except Exception:
                 continue
             FEED.append({"u": name_of(user), "id": user["id"], **row})
@@ -696,7 +1104,7 @@ def api_admin():
             rows = []
             for u in USERS.values():
                 inv = u.get("inv") or []
-                rows.append({"id": u["id"], "username": u.get("username"), "seen": u.get("seen", 0),
+                rows.append({"id": u["id"], "username": u.get("username"), "seen": u.get("seen", 0), "sus": u.get("sus", 0), "ban": bool(u.get("banned")),
                              "balance": round(u.get("score", 0) + u.get("grantT", 0) - u.get("grantSeen", 0), 2),
                              "items": sum(g.get("count", 1) for g in inv), "inv": inv[:6]})
             rows.sort(key=lambda r: r["seen"], reverse=True)
@@ -741,7 +1149,7 @@ def api_admin():
             mark()
             return jsonify({"log": log, "codes": copy.deepcopy(PROMOS)})
         if op == "draw":
-            pool = [u for u in GIVE["entries"] if u in USERS]
+            pool = [u for u in GIVE["entries"] if u in USERS and not USERS[u].get("banned")]
             if not pool:
                 return jsonify({"err": "В розыгрыше пока нет участников"})
             wid = random.choice(pool)
@@ -783,11 +1191,19 @@ def api_admin():
                 qty, price = max(1, min(1000, int(data.get("qty") or 1))), float(data.get("price"))
             except Exception:
                 return jsonify({"err": "Неверные данные предмета"})
+            gname, gicon = safe_text(data.get("name", ""), 40), safe_text(data.get("icon") or "🎁", 8) or "🎁"
+            if not gname:
+                return jsonify({"err": "Укажите название предмета"})
+            info = item_info(gname)
+            if info:                              # предмет из каталога — цена и иконка берутся оттуда
+                price, gicon = info["sellPrice"], info["icon"]
+            else:
+                EXTRA[gname] = {"sellPrice": price, "icon": gicon, "img": ""}
             rec["giftN"] = rec.get("giftN", 0) + 1
-            rec["gifts"] = ((rec.get("gifts") or []) + [{"n": rec["giftN"], "name": str(data.get("name", ""))[:40], "icon": str(data.get("icon") or "🎁")[:8],
+            rec["gifts"] = ((rec.get("gifts") or []) + [{"n": rec["giftN"], "name": gname, "icon": gicon,
                                                           "sellPrice": price, "count": qty}])[-50:]
-            log = f"{qty}× {data.get('name')} → {who}"
-            add_log(rec, f"Админ выдал {data.get('name')} ×{qty}", 0, src="s")
+            log = f"{qty}× {gname} → {who}"
+            add_log(rec, f"Админ выдал {gname} ×{qty}", 0, src="s")
         else:
             return jsonify({"err": "Неизвестная команда"})
         mark()
@@ -920,8 +1336,13 @@ def welcome_payload(chat_id):
     return {"method": "sendMessage", "chat_id": chat_id, "text": WELCOME_TEXT, "reply_markup": keyboard}
 
 
+WH_SECRET = hashlib.sha256(("wh:" + TOKEN).encode()).hexdigest()[:40]      # Telegram присылает его в заголовке — чужие запросы отбрасываются
+
+
 @app.route(f'/{TOKEN}', methods=['POST'])
 def webhook():
+    if request.headers.get("X-Telegram-Bot-Api-Secret-Token") != WH_SECRET:
+        return "forbidden", 403
     update = request.get_json(silent=True) or {}
     if "pre_checkout_query" in update:   # оплата звёздами: подтверждаем счёт прямо в ответе
         return jsonify({"method": "answerPreCheckoutQuery", "pre_checkout_query_id": update["pre_checkout_query"]["id"], "ok": True})
@@ -1010,6 +1431,10 @@ def on_message(msg, welcomed=False):
     cmd, _, rest = text.partition(" ")
     cmd = cmd.split("@")[0]
     rest = rest.strip()
+    if user.get("id") != OWNER_ID and (USERS.get(user.get("id")) or {}).get("banned"):
+        if text:
+            tg("sendMessage", chat_id=chat_id, text="🚫 Ваш аккаунт заблокирован.")
+        return
     if cmd == "/start":
         if not welcomed:
             payload = welcome_payload(chat_id)
@@ -1022,6 +1447,15 @@ def on_message(msg, welcomed=False):
                 print("referral error:", e)
     elif cmd == "/promo":
         try_redeem(chat_id, user, rest) if rest else ask_promo(chat_id)
+    elif cmd in ("/ban", "/unban") and user.get("id") == OWNER_ID:
+        ban_cmd(chat_id, rest, unban=(cmd == "/unban"))
+    elif cmd == "/banlist" and user.get("id") == OWNER_ID:
+        banlist_cmd(chat_id)
+    elif cmd == "/backup" and user.get("id") == OWNER_ID:
+        if S["loaded"]:
+            threading.Thread(target=send_backup, args=(chat_id,), daemon=True).start()
+        else:
+            tg("sendMessage", chat_id=chat_id, text="⏳ База ещё загружается, повторите через минуту.")
     elif text and not text.startswith("/"):
         replied = PROMO_PROMPT in ((msg.get("reply_to_message") or {}).get("text") or "")
         if replied or (S["loaded"] and promo_exists(text)):     # код можно просто написать боту — без кнопок
@@ -1063,6 +1497,7 @@ def keep_alive():
 def start_background():
     threading.Thread(target=persist_loop, daemon=True).start()
     threading.Thread(target=keep_alive, daemon=True).start()
+    threading.Thread(target=backup_loop, daemon=True).start()
 
     def on_term(*_):          # Render останавливает сервис при обновлении: успеваем сохранить всё из памяти
         if S["loaded"]:
@@ -1080,6 +1515,7 @@ if __name__ == '__main__':
     if render_url:
         http.post(f"{TELEGRAM_API_URL}/setWebhook", json={
             "url": f"{render_url}/{TOKEN}",
+            "secret_token": WH_SECRET,
             "allowed_updates": ["message", "callback_query", "pre_checkout_query", "inline_query", "chosen_inline_result"],
         }, timeout=10)
         try:   # кнопка меню чата с ботом тоже открывает игру с адресом бота (?api=...)
