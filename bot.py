@@ -586,6 +586,158 @@ def banlist_cmd(chat_id):
     tg("sendMessage", chat_id=chat_id, text=("🚫 Заблокированы:\n" + "\n".join(rows[:40])) if rows else "Заблокированных нет.")
 
 
+# ---------- команды владельца ----------
+SAY_PENDING = {"text": None}
+
+
+def bal_of(u):
+    return round(float(u.get("score", 0)) + float(u.get("grantT", 0)) - float(u.get("grantSeen", 0)), 2)
+
+
+def urow(u):
+    return f"@{u.get('username')} — {u['id']} • {bal_of(u):g} BC • предметов {len(u.get('inv') or [])}" + (" ⚠" if u.get("sus") else "") + (" 🚫" if u.get("banned") else "")
+
+
+def one_user(t):
+    """Один игрок по @нику/ID или (None, текст ошибки). Вызывать под state_lock."""
+    found = find_users(t)
+    if not found:
+        return None, "Игрок не найден. Проверьте ник или ID."
+    if len(found) > 1:
+        return None, "Найдено несколько, укажите ID:\n" + "\n".join(f"• @{u.get('username')} — {u['id']}" for u in found[:10])
+    return found[0], None
+
+
+def owner_help(chat_id):
+    tg("sendMessage", chat_id=chat_id, text=(
+        "🛠 Команды владельца\n\n"
+        "/health — состояние бота и базы\n"
+        "/sus — подозрительные игроки (⚠)\n"
+        "/log ID|@ник — журнал игрока\n"
+        "/find текст — найти игрока по нику или ID\n"
+        "/top — самые богатые игроки\n"
+        "/give ID|@ник сумма — выдать (или забрать, с минусом) монеты\n"
+        "/say текст — рассылка всем игрокам (с подтверждением)\n"
+        "/ban ID|@ник причина — заблокировать\n"
+        "/unban ID|@ник — разблокировать\n"
+        "/banlist — список заблокированных\n"
+        "/backup — файл с копией базы\n"
+        "/help — это сообщение"))
+
+
+def health_cmd(chat_id):
+    with state_lock:
+        users = list(USERS.values())
+        day = now_ms() - 86400000
+        text = ("🩺 Состояние\n"
+                f"Хранилище: {'Atlas' if DB is not None else 'npoint'}\n"
+                f"Игроков: {len(users)}, за сутки заходили: {sum(1 for u in users if u.get('seen', 0) > day)}\n"
+                f"Подозрительных ⚠: {sum(1 for u in users if u.get('sus'))}, заблокировано: {sum(1 for u in users if u.get('banned'))}\n"
+                f"Не сохранено: {'да' if S['dirty'] else 'нет'}, последнее сохранение: "
+                + (f"{int(time.time() - S['last_save'])} сек назад" if S["last_save"] else "ещё не было") + "\n"
+                f"Промокодов: {len(PROMOS)}, предметов в ленте: {len(FEED)}")
+    tg("sendMessage", chat_id=chat_id, text=text)
+
+
+def sus_cmd(chat_id):
+    with state_lock:
+        rows = [f"• {urow(u)} (×{u.get('sus')})" for u in sorted((u for u in USERS.values() if u.get("sus")), key=lambda u: u.get("susT", 0), reverse=True)[:30]]
+    tg("sendMessage", chat_id=chat_id, text=("⚠ Подозрительные:\n" + "\n".join(rows)) if rows else "Подозрительных нет.")
+
+
+def find_cmd(chat_id, rest):
+    if not rest:
+        tg("sendMessage", chat_id=chat_id, text="Напишите: /find ник или ID")
+        return
+    low = rest.lstrip("@").lower()
+    with state_lock:
+        rows = [f"• {urow(u)}" for u in USERS.values() if str(u["id"]) == low or low in (u.get("username") or "").lower()][:15]
+    tg("sendMessage", chat_id=chat_id, text=("🔎 Найдено:\n" + "\n".join(rows)) if rows else "Никого не найдено.")
+
+
+def top_cmd(chat_id):
+    with state_lock:
+        rows = [f"{i}. {urow(u)}" for i, u in enumerate(sorted((u for u in USERS.values() if isinstance(u.get("id"), int)), key=wealth, reverse=True)[:10], 1)]
+    tg("sendMessage", chat_id=chat_id, text="🏆 Самые богатые (баланс + предметы):\n" + "\n".join(rows) if rows else "Пока никого.")
+
+
+def log_cmd(chat_id, rest):
+    if not rest:
+        tg("sendMessage", chat_id=chat_id, text="Напишите: /log ID или /log @ник")
+        return
+    with state_lock:
+        u, err = one_user(rest.split()[0])
+        if err:
+            msg = err
+        else:
+            rows = sorted(u.get("log") or [], key=lambda r: r.get("t", 0), reverse=True)[:LOG_KEEP]
+            lines = []
+            for r in rows:
+                t = time.strftime("%d.%m %H:%M", time.gmtime(r.get("t", 0) / 1000 + 5 * 3600))     # время по Алматы (UTC+5)
+                lines.append(f"{t} {r.get('x')}" + (f" ({r.get('d'):+g})" if r.get("d") else ""))
+            msg = f"📜 {urow(u)}\n\n" + ("\n".join(lines) if lines else "журнал пуст")
+    tg("sendMessage", chat_id=chat_id, text=msg[:4000])
+
+
+def give_cmd(chat_id, rest):
+    parts = rest.split()
+    notify = None
+    try:
+        amount = float(parts[1].replace(",", ".")) if len(parts) > 1 else None
+    except ValueError:
+        amount = None
+    if len(parts) < 2 or amount is None or abs(amount) > 1e7:
+        msg = "Напишите: /give ID сумма (например /give 123456 5000; сумма до 10 млн, с минусом — забрать)"
+    else:
+        with state_lock:
+            u, err = one_user(parts[0])
+            if err:
+                msg = err
+            else:
+                u["grantT"] = round(u.get("grantT", 0) + amount, 2)
+                add_log(u, f"Админ выдал {amount:+g} BC", amount, src="s")
+                mark()
+                msg = f"✅ {amount:+g} BC → @{u.get('username')} ({u['id']})"
+                if amount > 0:
+                    notify = (u["id"], f"🎁 Вам начислено {amount:g} BC")
+    tg("sendMessage", chat_id=chat_id, text=msg)
+    if notify:
+        tg("sendMessage", chat_id=notify[0], text=notify[1])
+
+
+def say_cmd(chat_id, rest):
+    if not rest:
+        tg("sendMessage", chat_id=chat_id, text="Напишите: /say текст сообщения\nПотом я покажу его и попрошу подтвердить командой /sayok")
+        return
+    SAY_PENDING["text"] = rest[:3500]
+    with state_lock:
+        n = sum(1 for u in USERS.values() if isinstance(u.get("id"), int) and not u.get("banned"))
+    tg("sendMessage", chat_id=chat_id, text=f"Будет отправлено {n} игрокам:\n\n{SAY_PENDING['text']}\n\n✅ Отправить — /sayok\n❌ Отмена — /saycancel")
+
+
+def sayok_cmd(chat_id):
+    text = SAY_PENDING["text"]
+    if not text:
+        tg("sendMessage", chat_id=chat_id, text="Нечего отправлять. Сначала /say текст")
+        return
+    SAY_PENDING["text"] = None
+    with state_lock:
+        ids = [u["id"] for u in USERS.values() if isinstance(u.get("id"), int) and not u.get("banned")]
+    tg("sendMessage", chat_id=chat_id, text=f"📣 Рассылка пошла: {len(ids)} игрокам.")
+
+    def run():
+        ok = 0
+        for i in ids:
+            try:
+                r = tg("sendMessage", chat_id=i, text=text)
+                ok += 1 if (r or {}).get("ok") else 0
+            except Exception:
+                pass
+            time.sleep(0.05)                      # не чаще ~20 сообщений в секунду
+        tg("sendMessage", chat_id=chat_id, text=f"📣 Рассылка закончена. Доставлено: {ok} из {len(ids)}.")
+    threading.Thread(target=run, daemon=True).start()
+
+
 def send_backup(chat_id):
     """Вся база одним файлом (.json.gz) — в личку владельцу."""
     with state_lock:
@@ -1373,9 +1525,14 @@ def process_update(update, welcomed):
 
 def tg(method, **payload):
     try:
-        http.post(f"{TELEGRAM_API_URL}/{method}", json=payload, timeout=10)
+        r = http.post(f"{TELEGRAM_API_URL}/{method}", json=payload, timeout=10)
+        try:
+            return r.json()
+        except Exception:
+            return {}
     except Exception as e:
         print("telegram error:", e)
+        return None
 
 
 def ask_promo(chat_id):
@@ -1451,6 +1608,16 @@ def on_message(msg, welcomed=False):
         ban_cmd(chat_id, rest, unban=(cmd == "/unban"))
     elif cmd == "/banlist" and user.get("id") == OWNER_ID:
         banlist_cmd(chat_id)
+    elif user.get("id") == OWNER_ID and cmd in ("/help", "/health", "/sus", "/find", "/top", "/log", "/give", "/say", "/sayok", "/saycancel"):
+        if cmd == "/saycancel":
+            SAY_PENDING["text"] = None
+            tg("sendMessage", chat_id=chat_id, text="Рассылка отменена.")
+        elif not S["loaded"]:
+            tg("sendMessage", chat_id=chat_id, text="⏳ База ещё загружается, повторите через минуту.")
+        else:
+            {"/help": lambda: owner_help(chat_id), "/health": lambda: health_cmd(chat_id), "/sus": lambda: sus_cmd(chat_id),
+             "/find": lambda: find_cmd(chat_id, rest), "/top": lambda: top_cmd(chat_id), "/log": lambda: log_cmd(chat_id, rest),
+             "/give": lambda: give_cmd(chat_id, rest), "/say": lambda: say_cmd(chat_id, rest), "/sayok": lambda: sayok_cmd(chat_id)}[cmd]()
     elif cmd == "/backup" and user.get("id") == OWNER_ID:
         if S["loaded"]:
             threading.Thread(target=send_backup, args=(chat_id,), daemon=True).start()
