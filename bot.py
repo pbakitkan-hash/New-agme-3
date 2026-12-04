@@ -44,6 +44,10 @@ SNAP_KEYS = ("score", "energy", "level", "clicks", "freeAt", "nickAt", "subAt", 
              "inv", "ts", "grantSeen", "tkSeen", "shareSeen", "giftSeen", "resetSeen", "clearSeen")
 
 # ---------- защита: лимиты, каталог предметов, чистка данных, пришедших из игры ----------
+JUMP_BLOCK = float(os.environ.get('JUMP_BLOCK', '500000'))             # рост богатства за одну отправку, выше которого (и в 20+ раз) — явная подделка
+JUMP_RATIO = float(os.environ.get('JUMP_RATIO', '20'))
+FREEZE_DELAY = int(os.environ.get('FREEZE_DELAY', '60'))                # через сколько секунд после замечания аккаунт замораживается
+FREEZE_PEND = {}                                                         # id игрока -> таймер заморозки (отменяется командой /unban)
 MAX_BC = float(os.environ.get('MAX_BC', '2000000'))                     # потолок баланса игрока
 UNKNOWN_ITEM_MAX = float(os.environ.get('UNKNOWN_ITEM_MAX', '3000'))     # макс. цена предмета, которого нет в каталоге
 INITDATA_MAX_AGE = int(os.environ.get('INITDATA_MAX_AGE', '172800'))     # сколько секунд жив вход из Telegram (0 — не проверять)
@@ -161,7 +165,7 @@ def canon_item(it, old=None, lenient=False):
     if not (0 <= p <= 1e9):
         return None, False
     if p > UNKNOWN_ITEM_MAX and not lenient and not (old and (name, round(p, 2)) in old):
-        return None, False                    # новый дорогой предмет вне каталога — подделка
+        return None, "forged"                 # новый дорогой предмет вне каталога — подделка
     out = {"name": name, "icon": safe_text(it.get("icon") or "🎁", 8) or "🎁", "sellPrice": round(p, 2)}
     img = it.get("img")
     if isinstance(img, str) and IMG_RE.match(img):
@@ -170,14 +174,16 @@ def canon_item(it, old=None, lenient=False):
 
 
 def canon_inv(inv, old_inv=None, lenient=False):
-    out, unknown = [], 0
+    out, unknown, forged = [], 0, 0
     old = {(i.get("name"), round(float(i.get("sellPrice") or 0), 2)) for i in (old_inv or []) if isinstance(i, dict)} if old_inv else None
     for it in (inv if isinstance(inv, list) else [])[:500]:
         c, u = canon_item(it, old, lenient)
         if c:
             out.append(c)
             unknown += 1 if u else 0
-    return out, unknown
+        elif u == "forged":
+            forged += 1
+    return out, unknown, forged
 
 
 def inv_value(inv):
@@ -185,16 +191,17 @@ def inv_value(inv):
 
 
 def sanitize_snap(snap, rec):
-    """Снимок игрока из игры: чистим предметы, ограничиваем числа, не даём откатить таймеры. Возвращает (снимок, сколько странностей)."""
-    snap, odd = dict(snap), 0
+    """Снимок игрока из игры: чистим предметы, ограничиваем числа, не даём откатить таймеры. Возвращает (снимок, странности, явные подделки)."""
+    snap, odd, hard = dict(snap), 0, 0
     if "inv" in snap:
-        snap["inv"], odd = canon_inv(snap["inv"], rec.get("inv"))
+        snap["inv"], odd, hard = canon_inv(snap["inv"], rec.get("inv"))
+    cap = MAX_BC + max(0.0, float(rec.get("grantT", 0)))        # монеты, выданные ботом (админ, промо, рефералы, оплата), потолок не режут
     if "score" in snap:
         v = snap["score"]
         if v < 0:
             snap["score"] = 0
-        elif v > MAX_BC:
-            snap["score"] = MAX_BC
+        elif v > cap:
+            snap["score"] = cap
             odd += 1
         else:
             snap["score"] = round(v, 2)
@@ -208,7 +215,7 @@ def sanitize_snap(snap, rec):
     for k in ("freeAt", "nickAt", "subAt"):                    # таймер бесплатных кейсов нельзя отмотать назад, пока он идёт
         if k in snap and snap[k] < rec.get(k, 0) and rec.get(k, 0) > now_ms():
             snap[k] = rec[k]
-    return snap, odd
+    return snap, odd, hard
 
 
 def wealth(rec):
@@ -558,11 +565,18 @@ def ban_cmd(chat_id, rest, unban=False):
                 if u["id"] == OWNER_ID:
                     msg = "Себя банить нельзя."
                 elif unban:
+                    pend = FREEZE_PEND.pop(u["id"], None)
+                    if pend:
+                        pend.cancel()
+                        add_log(u, "❄ Заморозка отменена владельцем", 0, src="s")
+                        mark()
                     if u.pop("banned", None):
                         add_log(u, "✅ Разбан", 0, src="s")
                         mark()
                         msg = f"✅ {label} разблокирован."
                         notify = (u["id"], "✅ Ваш аккаунт разблокирован.")
+                    elif pend:
+                        msg = f"❄ Заморозка {label} отменена."
                     else:
                         msg = f"{label} не был заблокирован."
                 else:
@@ -622,7 +636,7 @@ def owner_help(chat_id):
         "/log ID|@ник — журнал игрока\n"
         "/find текст — найти игрока по нику или ID\n"
         "/top — самые богатые игроки\n"
-        "/give @ник|ID сумма — выдать монеты (∞ — до потолка, с минусом — забрать), с подтверждением\n"
+        "/give @ник|ID сумма — выдать монеты (∞ — триллион, с минусом — забрать), с подтверждением\n"
         "/say текст — рассылка всем игрокам (с подтверждением)\n"
         "/ban ID|@ник причина — заблокировать\n"
         "/unban ID|@ник — разблокировать\n"
@@ -705,7 +719,7 @@ def give_cmd(chat_id, rest):
             except ValueError:
                 amount = None
     if len(parts) < 2 or (amount is None and not inf):
-        tg("sendMessage", chat_id=chat_id, text="Напишите: /give @ник сумма или /give ID сумма\n∞ вместо суммы — довести баланс до потолка. С минусом — забрать монеты.")
+        tg("sendMessage", chat_id=chat_id, text="Напишите: /give @ник сумма или /give ID сумма\n∞ вместо суммы — выдать 1 000 000 000 000 BC. С минусом — забрать монеты.")
         return
     kb = None
     with state_lock:
@@ -715,15 +729,13 @@ def give_cmd(chat_id, rest):
         else:
             have = bal_of(u)
             if inf:
-                amount = round(max(0.0, MAX_BC - have), 2)
+                amount = 1e12
             if not amount:
-                msg = f"@{u.get('username')} ({u['id']}) уже на потолке: {nf(have)} BC."
+                msg = "Сумма не может быть нулевой."
             else:
                 GIVE_PEND.clear()
                 GIVE_PEND.update({"id": u["id"], "amount": amount, "t": time.time()})
                 msg = (f"Выдать {nf(amount, True)} BC?\nИгрок: @{u.get('username')} (ID {u['id']})\nСейчас у него: {nf(have)} BC")
-                if have + amount > MAX_BC:
-                    msg += f"\n⚠ Потолок баланса {nf(MAX_BC)} BC — всё, что выше, игра обрежет. Чтобы поднять потолок, измени MAX_BC в Render."
                 kb = {"inline_keyboard": [[{"text": "✅ Подтвердить", "callback_data": "giveok", "style": "success"},
                                            {"text": "❌ Отмена", "callback_data": "giveno", "style": "danger"}]]}
     if kb:
@@ -1085,6 +1097,44 @@ def auth():
     return data, user, None
 
 
+def start_freeze(rec, old_w, new_w):
+    """Явная подделка: снимок отклонён, через FREEZE_DELAY сек аккаунт замораживается (отмена — /unban ID). Вызывать под state_lock.
+    Возвращает список (chat_id, текст, кнопка) для отправки или None, если заморозка уже идёт."""
+    uid = rec["id"]
+    if uid in FREEZE_PEND:
+        return None
+    t = threading.Timer(FREEZE_DELAY, freeze_user, args=(uid,))
+    t.daemon = True
+    FREEZE_PEND[uid] = t
+    t.start()
+    rec["sus"], rec["susT"] = rec.get("sus", 0) + 1, now_ms()
+    add_log(rec, f"🛑 подделка отклонена: богатство {old_w:.0f} → {new_w:.0f}, заморозка через {FREEZE_DELAY} сек", new_w - old_w, src="s")
+    mark()
+    who = f"@{rec.get('username')} ({uid})"
+    return [(OWNER_ID, f"🛑 {who}: было {nf(old_w)}, прислал {nf(new_w)} — отклонено.\nЗаморозка через {FREEZE_DELAY} сек. Отменить: /unban {uid}", False),
+            (uid, f"⚠ В вашем аккаунте замечены недопустимые изменения баланса или предметов — они отклонены.\n"
+                  f"Через {FREEZE_DELAY} сек аккаунт будет заморожен. Если это ошибка, напишите в поддержку.", True)]
+
+
+def freeze_user(uid):
+    with state_lock:
+        if FREEZE_PEND.pop(uid, None) is None:
+            return                                   # отменили
+        rec = USERS.get(uid)
+        if not rec or rec.get("banned") or uid == OWNER_ID:
+            return
+        rec["banned"] = {"t": now_ms(), "why": "подозрение в накрутке"}
+        add_log(rec, "🧊 Заморожен: подозрение в накрутке", 0, src="s")
+        FEED[:] = [f for f in FEED if f.get("id") != uid]
+        if TOP.get("id") == uid:
+            TOP.clear()
+        mark()
+        who = f"@{rec.get('username')} ({uid})"
+    tg("sendMessage", chat_id=OWNER_ID, text=f"🧊 {who} заморожен (подозрение в накрутке). Разморозить: /unban {uid}")
+    tg("sendMessage", chat_id=uid, text="🧊 Ваш аккаунт заморожен из-за подозрения в накрутке. Напишите в поддержку — разберёмся.",
+       reply_markup={"inline_keyboard": [[{"text": "💬 Поддержка", "url": SUPPORT_URL}]]})
+
+
 # ---------- API для игры (всё в памяти — отвечает за миллисекунды) ----------
 @app.route('/api/sync', methods=['POST'])
 def api_sync():
@@ -1096,7 +1146,8 @@ def api_sync():
     with state_lock:
         rec = get_rec(user)
         rec["username"], rec["seen"] = name_of(user), now_ms()
-        snap, odd = sanitize_snap(snap, rec)
+        snap, odd, hard = sanitize_snap(snap, rec)
+        freeze_msgs = None
         out = {"ok": True}
         adopt = False
         if data.get("first"):            # первый вход с этого устройства: берём из базы, если у нас пусто или там свежее
@@ -1115,7 +1166,15 @@ def api_sync():
             if any(rec.get(k) != v for k, v in snap.items()):
                 if "score" in snap or "inv" in snap:        # резкий рост богатства — только помечаем для владельца, ничего не откатываем
                     old_w, new_w = wealth(rec), wealth_after(rec, snap)
-                    if (odd or (new_w > 10000 and new_w - old_w > max(3000, 4 * old_w))) and now_ms() - rec.get("susT", 0) > 600000:
+                    jump = new_w - old_w > JUMP_BLOCK and new_w > JUMP_RATIO * old_w + 1000      # монеты от бота (grantT) в богатство уже входят — их выдача не считается
+                    if (hard or jump) and user["id"] != OWNER_ID and not rec.get("banned"):
+                        freeze_msgs = start_freeze(rec, old_w, new_w)
+                        snap.pop("score", None)
+                        snap.pop("inv", None)
+                        adopt = True
+                        out["adopt"] = True
+                        out["snap"] = {k: rec[k] for k in SNAP_KEYS if k in rec}
+                    elif (odd or (new_w > 10000 and new_w - old_w > max(3000, 4 * old_w))) and now_ms() - rec.get("susT", 0) > 600000:
                         rec["sus"], rec["susT"] = rec.get("sus", 0) + 1, now_ms()
                         add_log(rec, f"⚠ подозрительно: богатство {old_w:.0f} → {new_w:.0f}" + (" (есть предметы вне каталога/лимит)" if odd else ""), new_w - old_w, src="s")
                 rec.update(snap)
@@ -1142,6 +1201,9 @@ def api_sync():
         out.update(extras(user, rec, data))
     if notify:
         threading.Thread(target=tg, args=("sendMessage",), kwargs={"chat_id": notify[0], "text": notify[1]}, daemon=True).start()
+    for cid, txt, btn in (freeze_msgs or []):
+        kw = {"reply_markup": {"inline_keyboard": [[{"text": "💬 Поддержка", "url": SUPPORT_URL}]]}} if btn else {}
+        threading.Thread(target=tg, args=("sendMessage",), kwargs=dict(chat_id=cid, text=txt, **kw), daemon=True).start()
     return jsonify(out)
 
 
