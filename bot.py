@@ -590,12 +590,18 @@ def banlist_cmd(chat_id):
 SAY_PENDING = {"text": None}
 
 
+def nf(x, sign=False):
+    """1999900 -> '1 999 900', без научной записи."""
+    t = f"{abs(x):,.2f}".rstrip("0").rstrip(".").replace(",", " ")
+    return ("-" if x < 0 else "+" if sign else "") + t
+
+
 def bal_of(u):
     return round(float(u.get("score", 0)) + float(u.get("grantT", 0)) - float(u.get("grantSeen", 0)), 2)
 
 
 def urow(u):
-    return f"@{u.get('username')} — {u['id']} • {bal_of(u):g} BC • предметов {len(u.get('inv') or [])}" + (" ⚠" if u.get("sus") else "") + (" 🚫" if u.get("banned") else "")
+    return f"@{u.get('username')} — {u['id']} • {nf(bal_of(u))} BC • предметов {len(u.get('inv') or [])}" + (" ⚠" if u.get("sus") else "") + (" 🚫" if u.get("banned") else "")
 
 
 def one_user(t):
@@ -616,7 +622,7 @@ def owner_help(chat_id):
         "/log ID|@ник — журнал игрока\n"
         "/find текст — найти игрока по нику или ID\n"
         "/top — самые богатые игроки\n"
-        "/give ID|@ник сумма — выдать (или забрать, с минусом) монеты\n"
+        "/give @ник|ID сумма — выдать монеты (∞ — до потолка, с минусом — забрать), с подтверждением\n"
         "/say текст — рассылка всем игрокам (с подтверждением)\n"
         "/ban ID|@ник причина — заблокировать\n"
         "/unban ID|@ник — разблокировать\n"
@@ -674,32 +680,80 @@ def log_cmd(chat_id, rest):
             lines = []
             for r in rows:
                 t = time.strftime("%d.%m %H:%M", time.gmtime(r.get("t", 0) / 1000 + 5 * 3600))     # время по Алматы (UTC+5)
-                lines.append(f"{t} {r.get('x')}" + (f" ({r.get('d'):+g})" if r.get("d") else ""))
+                lines.append(f"{t} {r.get('x')}" + (f" ({nf(r.get('d'), True)})" if r.get("d") else ""))
             msg = f"📜 {urow(u)}\n\n" + ("\n".join(lines) if lines else "журнал пуст")
     tg("sendMessage", chat_id=chat_id, text=msg[:4000])
 
 
+GIVE_PEND = {}          # ожидающая подтверждения выдача: {"id", "amount", "t"}
+INF_WORDS = ("inf", "infinity", "∞", "беск", "бесконечно", "max", "макс")
+
+
 def give_cmd(chat_id, rest):
+    """/give ник|ID сумма|∞ — сначала показывает, что будет сделано, и ждёт нажатия «Подтвердить»."""
     parts = rest.split()
-    notify = None
-    try:
-        amount = float(parts[1].replace(",", ".")) if len(parts) > 1 else None
-    except ValueError:
-        amount = None
-    if len(parts) < 2 or amount is None or abs(amount) > 1e7:
-        msg = "Напишите: /give ID сумма (например /give 123456 5000; сумма до 10 млн, с минусом — забрать)"
-    else:
-        with state_lock:
-            u, err = one_user(parts[0])
-            if err:
-                msg = err
+    inf, amount = False, None
+    if len(parts) > 1:
+        w = parts[1].lower()
+        if w in INF_WORDS:
+            inf = True
+        else:
+            try:
+                amount = float(w.replace(",", "."))
+                if amount != amount or abs(amount) > 1e12 or abs(amount) == float("inf"):
+                    amount = None
+            except ValueError:
+                amount = None
+    if len(parts) < 2 or (amount is None and not inf):
+        tg("sendMessage", chat_id=chat_id, text="Напишите: /give @ник сумма или /give ID сумма\n∞ вместо суммы — довести баланс до потолка. С минусом — забрать монеты.")
+        return
+    kb = None
+    with state_lock:
+        u, err = one_user(parts[0])
+        if err:
+            msg = err
+        else:
+            have = bal_of(u)
+            if inf:
+                amount = round(max(0.0, MAX_BC - have), 2)
+            if not amount:
+                msg = f"@{u.get('username')} ({u['id']}) уже на потолке: {nf(have)} BC."
             else:
-                u["grantT"] = round(u.get("grantT", 0) + amount, 2)
-                add_log(u, f"Админ выдал {amount:+g} BC", amount, src="s")
-                mark()
-                msg = f"✅ {amount:+g} BC → @{u.get('username')} ({u['id']})"
-                if amount > 0:
-                    notify = (u["id"], f"🎁 Вам начислено {amount:g} BC")
+                GIVE_PEND.clear()
+                GIVE_PEND.update({"id": u["id"], "amount": amount, "t": time.time()})
+                msg = (f"Выдать {nf(amount, True)} BC?\nИгрок: @{u.get('username')} (ID {u['id']})\nСейчас у него: {nf(have)} BC")
+                if have + amount > MAX_BC:
+                    msg += f"\n⚠ Потолок баланса {nf(MAX_BC)} BC — всё, что выше, игра обрежет. Чтобы поднять потолок, измени MAX_BC в Render."
+                kb = {"inline_keyboard": [[{"text": "✅ Подтвердить", "callback_data": "giveok", "style": "success"},
+                                           {"text": "❌ Отмена", "callback_data": "giveno", "style": "danger"}]]}
+    if kb:
+        tg("sendMessage", chat_id=chat_id, text=msg, reply_markup=kb)
+    else:
+        tg("sendMessage", chat_id=chat_id, text=msg)
+
+
+def give_confirm(chat_id, ok):
+    p = dict(GIVE_PEND)
+    GIVE_PEND.clear()
+    if not ok:
+        tg("sendMessage", chat_id=chat_id, text="Выдача отменена.")
+        return
+    if not p or time.time() - p["t"] > 180:
+        tg("sendMessage", chat_id=chat_id, text="Нет ожидающей выдачи (прошло больше 3 минут). Повторите /give.")
+        return
+    notify = None
+    with state_lock:
+        u = USERS.get(p["id"])
+        if not u:
+            msg = "Игрок не найден."
+        else:
+            amount = p["amount"]
+            u["grantT"] = round(u.get("grantT", 0) + amount, 2)
+            add_log(u, f"Админ выдал {nf(amount, True)} BC", amount, src="s")
+            mark()
+            msg = f"✅ {nf(amount, True)} BC → @{u.get('username')} ({u['id']})"
+            if amount > 0:
+                notify = (u["id"], f"🎁 Вам начислено {nf(amount)} BC")
     tg("sendMessage", chat_id=chat_id, text=msg)
     if notify:
         tg("sendMessage", chat_id=notify[0], text=notify[1])
@@ -1646,6 +1700,12 @@ def on_chosen(c):
 
 def on_callback(q):
     tg("answerCallbackQuery", callback_query_id=q["id"])
+    if q.get("data") in ("giveok", "giveno"):
+        if (q.get("from") or {}).get("id") == OWNER_ID:
+            chat = q["message"]["chat"]["id"]
+            tg("editMessageReplyMarkup", chat_id=chat, message_id=q["message"]["message_id"], reply_markup={"inline_keyboard": []})
+            give_confirm(chat, q["data"] == "giveok")
+        return
     if q.get("data") == "promo":
         ask_promo(q["message"]["chat"]["id"])
 
