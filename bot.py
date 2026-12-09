@@ -55,7 +55,7 @@ BACKUP_HOURS = float(os.environ.get('BACKUP_HOURS', '24'))               # ка�
 REF_MIN_ACTIONS = 3                    # реферал засчитывается, когда приглашённый сделал столько действий в игре
 REF_MIN_AGE_MS = 5 * 60 * 1000         # ...и прошло столько времени с его первого входа
 REF_DAILY_MAX = 20                     # не больше стольких рефералов в сутки на одного пригласившего
-IMG_RE = re.compile(r'^https://(i\.ibb\.co|files\.catbox\.moe)/[^\s"\'<>`\\]{1,250}$')
+IMG_RE = re.compile(r'^https://(i\.ibb\.co(?:\.com)?|files\.catbox\.moe)/[^\s"\'<>`\\]{1,250}$')
 
 CATALOG = {   # name -> (цена, иконка, картинка); собрано из index.html — при новых предметах обновить
     'Noobini Pizzanini': (20.0, '🍕', ''),
@@ -129,6 +129,51 @@ CATALOG = {   # name -> (цена, иконка, картинка); собран
     'Skibidi Toilet': (17880.0, '🚽', 'https://i.ibb.co/YFgNZfWF/IMG-20261102-132430-107.jpg'),
     'Dragon Cannelloni': (955.0, '🐉', 'https://i.ibb.co/C3zH1Z5T/IMG-4ffa8d88-2812-4b10-8046-131a85bd0a3d.jpg'),
 }
+
+
+CATALOG.update({   # новые предметы из кейсов (декабрь)
+    'Fishino Clownino': (2465.0, '🎣', 'https://i.ibb.co.com/gFbkDSYv/IMG-93d09bab-1f52-4086-a2f1-bdac8511b0b3.webp'),
+    'Aquatic Base': (25.0, '🎣', 'https://i.ibb.co.com/605DmYhx/81077992-ad14-4ee6-94ba-014bf2eccaed-1.jpg'),
+    'Waverider': (44.0, '🎣', 'https://i.ibb.co.com/N2c1wgPv/lv-0-20261124185202.jpg'),
+    'Capytano Moby': (111.0, '🎣', 'https://i.ibb.co.com/mVv6L9k3/IMG-81c34fa5-a8de-412f-ba77-62ac832b12dd.jpg'),
+    'Venuspino': (435.0, '🎣', 'https://i.ibb.co.com/4RmfWJg6/IMG-d35ec557-f71e-4d42-97d3-1b94c34275ce.webp'),
+    'Jelly Moby': (943.0, '🎣', 'https://i.ibb.co.com/9H2cJNbT/IMG-1513dccf-6132-4702-8d58-1a7cbe658f27.jpg'),
+    'Candy Slap': (36.0, '🍬', 'https://i.ibb.co.com/gMWrF6fk/lv-0-20261125160739.jpg'),
+    'Popcuru And Frizzuru': (90.0, '🍬', 'https://i.ibb.co.com/rRrW6xcK/IMG-e81de8e4-f5b1-4f33-bf50-839e6df0a675.jpg'),
+    'Fragrama': (120.0, '🍬', 'https://i.ibb.co.com/qY7Nn7jM/IMG-e475f06b-4b0a-4a45-afe7-ce2e1d2ab8df.jpg'),
+    'Pancake And Syrup': (922.0, '🍬', 'https://i.ibb.co.com/0RkpMBDQ/IMG-46d1458c-8fa9-4943-8bf3-6ca9b9741350.jpg'),
+    'Quackini Snackini': (222.0, '🍬', 'https://i.ibb.co.com/SXSDG2sR/IMG-d62e84b2-9c77-4953-9ee1-9707ce44eaf0.webp'),
+    'Los Tictaks': (48.0, '🎒', 'https://i.ibb.co.com/cKcdpWZv/IMG-e59ed7fc-f3fa-4ee7-a889-94632913d3ee.jpg'),
+    'Los Admins': (191.0, '🎒', 'https://i.ibb.co.com/Gf5xhH7Q/IMG-02d4ca92-d02d-46a4-80b9-2b65ca8a8e70.jpg'),
+    'Los Hotspositos': (237.0, '🎒', 'https://i.ibb.co.com/HpGvh6wM/IMG-929d7a82-21c3-4a61-80c3-42ab2a21481b.jpg'),
+    'Rubrikiko': (101.0, '🎒', 'https://i.ibb.co.com/7JjpW0tc/IMG-703ef024-0bfe-49f3-800d-8ee103ad649d.jpg'),
+    'Los Sekolahs': (252.0, '🎒', 'https://i.ibb.co.com/Q3XZ2RLQ/IMG-cecf7b44-8fda-4dc9-b983-cbb8e94f6a39.png'),
+    'Sammyni Fattini': (208.0, '🌮', 'https://i.ibb.co.com/Z6KsjNmt/IMG-2b721d37-5064-4f79-ba60-298a6cacf00c.jpg'),
+    'Guest 777': (105.0, '💻', 'https://i.ibb.co.com/4RqS3kYj/IMG-b69f7a31-4ea7-4897-974e-8eac7f525766.jpg'),
+    'Cash Or Card': (50.0, '💻', 'https://i.ibb.co.com/rKmdwdTr/IMG-d06377bb-61d6-4c73-ae88-e7f80b494fa8.jpg'),
+    'John Doe': (60.0, '💻', 'https://i.ibb.co.com/9k4Fqkhx/IMG-c6535179-0fd8-4b4e-9b9e-95ada036b070.jpg'),
+    'Los Hackers': (270.0, '💻', 'https://i.ibb.co.com/FqK4VVrD/IMG-1dae66b7-8613-422f-bfea-4e77a2c478f2.jpg'),
+    'Grabatron': (737.0, '💻', 'https://i.ibb.co.com/Y7VrbF0S/IMG-9c0361e8-f3bd-44bf-b74f-786205d1dafa.jpg'),
+    'Tralaledon': (59.0, '💣', 'https://i.ibb.co.com/QjnH78kK/IMG-e6255b71-8846-48ea-9d20-a7a56e01d6af.jpg'),
+    'Rhino Helicopterino': (103.0, '💣', 'https://i.ibb.co.com/SDRX4fjd/IMG-5ccd6659-7e19-4cd1-b34f-8c8d8475c28a.jpg'),
+    'Gorillo Subwoofero': (278.0, '💣', 'https://i.ibb.co.com/4nc3Yjwt/IMG-6d694116-d8e8-4cc7-888a-55451969041b.webp'),
+    'Duggy Bros': (473.0, '💣', 'https://i.ibb.co.com/TDh1G7Cv/IMG-8f7c42f4-cace-4203-a712-30c1ce6dead7.jpg'),
+    'Honey Bear': (37.0, '🐝', 'https://i.ibb.co.com/h1BxNvZd/IMG-eca16b50-45af-4287-bb71-7d31bfdb407d.webp'),
+    'Queen Bee': (67.0, '🐝', 'https://i.ibb.co.com/NdsB7rKG/IMG-c52fcbd1-baa9-467e-ac61-3c85eae2b00e.jpg'),
+    "S'more Serat": (124.0, '🐝', 'https://i.ibb.co.com/XkGj77Jw/IMG-eaa450cb-d224-4728-a5f9-992b97f53951.webp'),
+    'Bearito Cabinito': (235.0, '🐝', 'https://i.ibb.co.com/CpYwNBGf/IMG-5f30d85f-a212-46dd-9217-69f29806de6f.jpg'),
+    'Bumbatron': (547.0, '🐝', 'https://i.ibb.co.com/S7yW9j4S/IMG-2768c1da-00c3-435d-823b-7fe816d7c764.webp'),
+    'Yetimatic': (122.0, '💰', 'https://i.ibb.co.com/Q7gNby1G/IMG-c752c765-88d7-4c73-8140-9d67b9eab812.jpg'),
+    'Fortunu And Cashuru': (204.0, '💰', 'https://i.ibb.co.com/4g1zZyGB/IMG-5d580285-0c68-43e1-9bfb-9d12a7c4ff69.jpg'),
+    'Gold And Diamond': (323.0, '💰', 'https://i.ibb.co.com/hvLCcTb/IMG-1fd298d2-a60f-4404-95ab-55bf4c04318a.jpg'),
+})
+CATALOG_ALT = {   # одно имя — разные цены/картинки в разных кейсах: допустимы все варианты
+    'Venuspino': [(435.0, 'https://i.ibb.co.com/4RmfWJg6/IMG-d35ec557-f71e-4d42-97d3-1b94c34275ce.webp'), (421.0, 'https://i.ibb.co.com/przrXt34/IMG-4574951d-bab5-4878-9489-c97bac8d518b.jpg')],
+    'Los Admins': [(191.0, 'https://i.ibb.co.com/Gf5xhH7Q/IMG-02d4ca92-d02d-46a4-80b9-2b65ca8a8e70.jpg'), (230.0, 'https://i.ibb.co.com/Lz61xp03/IMG-8de14d5e-f7c5-4bb9-be19-32c258fffc06.jpg')],
+    'Rubrikiko': [(101.0, 'https://i.ibb.co.com/7JjpW0tc/IMG-703ef024-0bfe-49f3-800d-8ee103ad649d.jpg'), (202.0, 'https://i.ibb.co.com/4nQDL4Wh/IMG-a1e12c07-bcc6-46ed-8f08-23ccdc958ef3.jpg')],
+    'Grabatron': [(737.0, 'https://i.ibb.co.com/Y7VrbF0S/IMG-9c0361e8-f3bd-44bf-b74f-786205d1dafa.jpg'), (747.0, 'https://i.ibb.co.com/gMCkP6Dy/IMG-7596a276-d3d4-4504-be3e-a643c17e6153.jpg')],
+    'Duggy Bros': [(473.0, 'https://i.ibb.co.com/TDh1G7Cv/IMG-8f7c42f4-cace-4203-a712-30c1ce6dead7.jpg'), (473.0, 'https://i.ibb.co.com/DP8QKk4Z/IMG-c5e4e5b1-8a63-40e7-acfd-5cc8cdc921a8.jpg')],
+}
 EXTRA = {}                             # предметы, выданные ботом (админ «выдать»): name -> {"sellPrice", "icon", "img"}
 
 
@@ -157,6 +202,19 @@ def canon_item(it, old=None, lenient=False):
         out = {"name": name, "icon": info["icon"], "sellPrice": info["sellPrice"]}
         if info.get("img"):
             out["img"] = info["img"]
+        alts = CATALOG_ALT.get(name)
+        if alts:                                   # то же имя с разной ценой в разных кейсах — берём ближайший допустимый вариант
+            try:
+                sp = float(it.get("sellPrice"))
+            except Exception:
+                sp = info["sellPrice"]
+            im = it.get("img")
+            price, img = min(alts, key=lambda a: (abs(a[0] - sp), a[1] != im))
+            out["sellPrice"] = price
+            if img:
+                out["img"] = img
+            else:
+                out.pop("img", None)
         return out, False
     try:
         p = float(it.get("sellPrice"))
@@ -272,7 +330,7 @@ state_lock = threading.RLock()
 USERS = {}                       # id -> запись игрока
 PROMOS = {}                      # код -> {reward, usedBy, [owner, ownerReward]}
 FEED = []                        # общая лента дропов (LIVE)
-META = {"closed": False}         # сервер закрыт для всех (кроме владельца)
+META = {"closed": False, "mode": "tech", "text": ""}         # сервер закрыт для всех (кроме владельца)
 TOP = {}                         # лучший дроп дня
 GIVE = {"entries": [], "winner": None, "max": 5000, "min_stars": 50}   # розыгрыш Garama среди пополнивших от 50 ⭐
 GARAMA_IMG = "https://i.ibb.co/jvNNf89p/Screenshot-20261013-024819.jpg"
@@ -424,6 +482,7 @@ def load_state():
         PROMOS.update(promos if promos is not None else copy.deepcopy(DEFAULT_PROMOS))
         FEED[:] = feed
         META["closed"] = bool(meta.get("closed"))
+        META["mode"], META["text"] = meta.get("mode") or "tech", str(meta.get("text") or "")[:300]
         TOP.clear()
         TOP.update(meta.get("top") or {})
         GIVE.update(meta.get("give") or {})
@@ -458,7 +517,7 @@ def flush_mongo():
     with state_lock:
         entries = [("__promos__", {"id": "__promos__", "codes": PROMOS}),
                    ("__feed__", {"id": "__feed__", "items": FEED}),
-                   ("__meta__", {"id": "__meta__", "closed": META["closed"], "top": TOP, "give": GIVE, "extra": EXTRA})]
+                   ("__meta__", {"id": "__meta__", "closed": META["closed"], "mode": META["mode"], "text": META["text"], "top": TOP, "give": GIVE, "extra": EXTRA})]
         entries += [(uid, u) for uid, u in USERS.items()]
         dumped = [(k, doc_json(v)) for k, v in entries]      # под замком — только сериализация, быстро
         S["dirty"] = False
@@ -500,7 +559,7 @@ def flush_now():
                 print("npoint очищен")
             return
         with state_lock:
-            arr = [{"id": "__promos__", "codes": copy.deepcopy(PROMOS)}, {"id": "__feed__", "items": list(FEED)}, {"id": "__meta__", "closed": META["closed"], "top": dict(TOP), "give": GIVE, "extra": EXTRA}] \
+            arr = [{"id": "__promos__", "codes": copy.deepcopy(PROMOS)}, {"id": "__feed__", "items": list(FEED)}, {"id": "__meta__", "closed": META["closed"], "mode": META["mode"], "text": META["text"], "top": dict(TOP), "give": GIVE, "extra": EXTRA}] \
                   + [copy.deepcopy(u) for u in USERS.values()]
             S["dirty"] = False
         h = hashlib.md5(json.dumps(arr, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
@@ -614,8 +673,15 @@ def bal_of(u):
     return round(float(u.get("score", 0)) + float(u.get("grantT", 0)) - float(u.get("grantSeen", 0)), 2)
 
 
+def pend_of(u):
+    """Монеты, выданные ботом, которые игрок ещё не забрал (не заходил в игру после выдачи)."""
+    return max(0.0, round(float(u.get("grantT", 0)) - float(u.get("grantSeen", 0)), 2))
+
+
 def urow(u):
-    return f"@{u.get('username')} — {u['id']} • {nf(bal_of(u))} BC • предметов {len(u.get('inv') or [])}" + (" ⚠" if u.get("sus") else "") + (" 🚫" if u.get("banned") else "")
+    p = pend_of(u)
+    return (f"@{u.get('username')} — {u['id']} • {nf(float(u.get('score', 0)))} BC" + (f" (+{nf(p)} ждёт получения)" if p else "")
+            + f" • предметов {len(u.get('inv') or [])}" + (" ⚠" if u.get("sus") else "") + (" 🚫" if u.get("banned") else "") + (" 🔕" if u.get("blocked") else ""))
 
 
 def one_user(t):
@@ -638,6 +704,8 @@ def owner_help(chat_id):
         "/top — самые богатые игроки\n"
         "/give @ник|ID сумма — выдать монеты (∞ — триллион, с минусом — забрать), с подтверждением\n"
         "/say текст — рассылка всем игрокам (с подтверждением)\n"
+        "/stop — закрыть игру: тех. работы или обновление, с твоим текстом\n"
+        "/run — запустить игру снова\n"
         "/ban ID|@ник причина — заблокировать\n"
         "/unban ID|@ник — разблокировать\n"
         "/banlist — список заблокированных\n"
@@ -677,8 +745,8 @@ def find_cmd(chat_id, rest):
 
 def top_cmd(chat_id):
     with state_lock:
-        rows = [f"{i}. {urow(u)}" for i, u in enumerate(sorted((u for u in USERS.values() if isinstance(u.get("id"), int)), key=wealth, reverse=True)[:10], 1)]
-    tg("sendMessage", chat_id=chat_id, text="🏆 Самые богатые (баланс + предметы):\n" + "\n".join(rows) if rows else "Пока никого.")
+        rows = [f"{i}. {urow(u)}" for i, u in enumerate(sorted((u for u in USERS.values() if isinstance(u.get("id"), int) and not u.get("blocked")), key=wealth, reverse=True)[:10], 1)]
+    tg("sendMessage", chat_id=chat_id, text="🏆 Самые богатые (баланс + предметы), без заблокировавших бота:\n" + "\n".join(rows) if rows else "Пока никого.")
 
 
 def log_cmd(chat_id, rest):
@@ -735,7 +803,8 @@ def give_cmd(chat_id, rest):
             else:
                 GIVE_PEND.clear()
                 GIVE_PEND.update({"id": u["id"], "amount": amount, "t": time.time()})
-                msg = (f"Выдать {nf(amount, True)} BC?\nИгрок: @{u.get('username')} (ID {u['id']})\nСейчас у него: {nf(have)} BC")
+                msg = (f"Выдать {nf(amount, True)} BC?\nИгрок: @{u.get('username')} (ID {u['id']})\nСейчас в игре: {nf(float(u.get('score', 0)))} BC"
+                       + (f", ещё не забрано: {nf(pend_of(u))} BC" if pend_of(u) else ""))
                 kb = {"inline_keyboard": [[{"text": "✅ Подтвердить", "callback_data": "giveok", "style": "success"},
                                            {"text": "❌ Отмена", "callback_data": "giveno", "style": "danger"}]]}
     if kb:
@@ -771,6 +840,91 @@ def give_confirm(chat_id, ok):
         tg("sendMessage", chat_id=notify[0], text=notify[1])
 
 
+def mark_blocked(uid, val):
+    """Запоминаем, что игрок заблокировал бота (или вернулся). Заблокировавших не показываем в лентах и топах."""
+    with state_lock:
+        rec = USERS.get(uid)
+        if not rec or bool(rec.get("blocked")) == bool(val):
+            return
+        if val:
+            rec["blocked"] = now_ms()
+            FEED[:] = [f for f in FEED if f.get("id") != uid]
+            if TOP.get("id") == uid:
+                TOP.clear()
+            S["feedV"] += 1
+        else:
+            rec.pop("blocked", None)
+        mark()
+
+
+def send_checked(chat_id, text, tries=3):
+    """Отправка с разбором причины отказа. Возвращает 'ok' | 'blocked' | 'nostart' | 'limit' | 'other'. При лимите Telegram ждёт и повторяет."""
+    why = "other"
+    for _ in range(tries):
+        r = tg("sendMessage", chat_id=chat_id, text=text) or {}
+        if r.get("ok"):
+            mark_blocked(chat_id, False)
+            return "ok"
+        d = (r.get("description") or "").lower()
+        if r.get("error_code") == 429:
+            time.sleep(min(30, int((r.get("parameters") or {}).get("retry_after", 2)) + 1))
+            why = "limit"
+            continue
+        if "blocked by the user" in d or "deactivated" in d:
+            mark_blocked(chat_id, True)
+            return "blocked"
+        if "chat not found" in d or "can't initiate" in d:
+            return "nostart"
+        return "other"
+    return why
+
+
+STOP_PEND = {}                                          # владелец нажал «тех. работы/обновление» и мы ждём текст
+MODES = {"tech": ("🛠", "Технические работы", "Мы немного чиним игру — загляни чуть позже."),
+         "update": ("🔄", "Идёт обновление", "Добавляем новое — скоро вернёмся.")}
+
+
+def closed_text():
+    icon, title, dflt = MODES.get(META["mode"], MODES["tech"])
+    return f"{icon} {title}\n\n{META['text'] or dflt}\n\nКогда всё заработает, нажми /start"
+
+
+def stop_cmd(chat_id):
+    state = ("Сейчас: 🔒 закрыто (" + MODES.get(META["mode"], MODES["tech"])[1] + "). Открыть: /run\n\n") if META["closed"] else ""
+    kb = {"inline_keyboard": [[{"text": "🛠 Тех. работы", "callback_data": "stop_tech", "style": "primary"},
+                               {"text": "🔄 Обновление", "callback_data": "stop_update", "style": "primary"}],
+                              [{"text": "❌ Отмена", "callback_data": "stop_no", "style": "danger"}]]}
+    tg("sendMessage", chat_id=chat_id, text=state + "Что показать игрокам вместо игры?", reply_markup=kb)
+
+
+def stop_choose(chat_id, data):
+    if data == "stop_no":
+        STOP_PEND.clear()
+        tg("sendMessage", chat_id=chat_id, text="Отменено, игра работает как раньше.")
+        return
+    STOP_PEND.clear()
+    STOP_PEND.update({"mode": "update" if data == "stop_update" else "tech", "t": time.time()})
+    tg("sendMessage", chat_id=chat_id, text="Напишите текст, который увидят игроки на экране (до 300 символов).\nИли отправьте /skip — тогда покажу стандартный.")
+
+
+def stop_finish(chat_id, text):
+    mode = STOP_PEND.get("mode")
+    STOP_PEND.clear()
+    with state_lock:
+        META["closed"], META["mode"], META["text"] = True, mode or "tech", safe_text(text, 300) if text else ""
+        mark()
+    icon, title, dflt = MODES[META["mode"]]
+    tg("sendMessage", chat_id=chat_id, text=f"🔒 Игра закрыта: {icon} {title}\nИгроки увидят: {META['text'] or dflt}\nВнизу у них кнопка «Новости» и подсказка /start.\n\nЗапустить снова: /run")
+
+
+def run_cmd(chat_id):
+    with state_lock:
+        was = META["closed"]
+        META["closed"], META["text"] = False, ""
+        mark()
+    tg("sendMessage", chat_id=chat_id, text="🔓 Игра запущена, все снова могут играть." if was else "Игра и так была запущена.")
+
+
 def say_cmd(chat_id, rest):
     if not rest:
         tg("sendMessage", chat_id=chat_id, text="Напишите: /say текст сообщения\nПотом я покажу его и попрошу подтвердить командой /sayok")
@@ -792,31 +946,31 @@ def sayok_cmd(chat_id):
     tg("sendMessage", chat_id=chat_id, text=f"📣 Рассылка пошла: {len(ids)} игрокам.")
 
     def run():
-        ok = 0
+        res = {"ok": 0, "blocked": 0, "nostart": 0, "limit": 0, "other": 0}
         for i in ids:
             try:
-                r = tg("sendMessage", chat_id=i, text=text)
-                ok += 1 if (r or {}).get("ok") else 0
+                res[send_checked(i, text)] += 1
             except Exception:
-                pass
+                res["other"] += 1
             time.sleep(0.05)                      # не чаще ~20 сообщений в секунду
-        tg("sendMessage", chat_id=chat_id, text=f"📣 Рассылка закончена. Доставлено: {ok} из {len(ids)}.")
+        tg("sendMessage", chat_id=chat_id, text=(f"📣 Рассылка закончена. Доставлено: {res['ok']} из {len(ids)}.\n"
+                                                 f"🔕 Заблокировали бота: {res['blocked']}\n🙈 Не запускали бота: {res['nostart']}\n"
+                                                 f"⏳ Не прошло из-за лимита Telegram: {res['limit']}\n❓ Другая причина: {res['other']}"))
     threading.Thread(target=run, daemon=True).start()
 
 
 def send_backup(chat_id):
-    """Вся база одним файлом (.json.gz) — в личку владельцу."""
+    """Вся база одним обычным файлом (.json) — в личку владельцу."""
     with state_lock:
         arr = [{"id": "__promos__", "codes": copy.deepcopy(PROMOS)}, {"id": "__feed__", "items": list(FEED)},
-               {"id": "__meta__", "closed": META["closed"], "top": dict(TOP), "give": copy.deepcopy(GIVE), "extra": copy.deepcopy(EXTRA)}] \
+               {"id": "__meta__", "closed": META["closed"], "mode": META["mode"], "text": META["text"], "top": dict(TOP), "give": copy.deepcopy(GIVE), "extra": copy.deepcopy(EXTRA)}] \
               + [copy.deepcopy(u) for u in USERS.values()]
         n = len(USERS)
     raw = json.dumps(arr, ensure_ascii=False, default=str).encode("utf-8")
-    gz = gzip.compress(raw)
     stamp = time.strftime("%Y%m%d_%H%M", time.gmtime())
     r = http.post(f"{TELEGRAM_API_URL}/sendDocument", data={
-        "chat_id": chat_id, "caption": f"💾 Бэкап {stamp} UTC: игроков {n}, {len(raw) / 1048576:.1f} МБ (сжато {len(gz) / 1048576:.1f} МБ)"},
-        files={"document": (f"backup_{stamp}.json.gz", gz)}, timeout=60)
+        "chat_id": chat_id, "caption": f"💾 Бэкап {stamp} UTC: игроков {n}, {len(raw) / 1048576:.1f} МБ"},
+        files={"document": (f"backup_{stamp}.json", raw, "application/json")}, timeout=60)
     if not r.ok:
         print("бэкап не отправлен:", r.status_code, r.text[:200])
 
@@ -861,7 +1015,7 @@ def ping():
 @app.route('/api/health')
 def api_health():
     """Открой в браузере https://ТВОЙ-СЕРВИС.onrender.com/api/health — покажет, что работает, а что нет."""
-    out = {"bot": "ok", "storage": "mongo" if DB is not None else "npoint", "loaded": S["loaded"], "closed": META["closed"],
+    out = {"bot": "ok", "storage": "mongo" if DB is not None else "npoint", "loaded": S["loaded"], "closed": META["closed"], "mode": META["mode"], "text": META["text"],
            "players": len(USERS), "promos": len(PROMOS), "dirty": S["dirty"], "savedAgo": int(time.time() - S["last_save"]) if S["last_save"] else None, "banner": None}
     if time.time() - HEALTH_CACHE["t"] > 60:                  # подсчёт тяжёлый — не чаще раза в минуту
         with state_lock:
@@ -920,7 +1074,7 @@ def find_code(code):
 
 
 def extras(user, rec, data):
-    out = {"refCount": rec.get("refCount", 0), "myPromos": my_promos(user["id"]), "closed": META["closed"], "top": dict(TOP),
+    out = {"refCount": rec.get("refCount", 0), "myPromos": my_promos(user["id"]), "closed": META["closed"], "mode": META["mode"], "text": META["text"], "top": dict(TOP),
            "give": {"count": len(GIVE["entries"]), "max": GIVE["max"], "min": GIVE["min_stars"], "mine": user["id"] in GIVE["entries"], "winner": GIVE.get("winner")}}
     if data.get("feedV") != S["feedV"]:
         out["feed"] = FEED[-20:][::-1]
@@ -1329,10 +1483,11 @@ def api_drop():
                 row = {"n": nm, "i": info["icon"], "p": info["sellPrice"], "c": safe_text(d.get("c", ""), 30), "s": safe_text(d.get("s", ""), 40), "m": m, "t": now_ms()}
             except Exception:
                 continue
-            FEED.append({"u": name_of(user), "id": user["id"], **row})
-            if not TOP or now_ms() - TOP.get("t", 0) > 86400000 or row["p"] > TOP.get("p", 0):     # лучший дроп за сутки
-                TOP.clear()
-                TOP.update({"u": name_of(user), "id": user["id"], **row})
+            if not rec.get("blocked"):                # заблокировавших бота в общей ленте и «лучшем дропе» не показываем
+                FEED.append({"u": name_of(user), "id": user["id"], **row})
+                if not TOP or now_ms() - TOP.get("t", 0) > 86400000 or row["p"] > TOP.get("p", 0):     # лучший дроп за сутки
+                    TOP.clear()
+                    TOP.update({"u": name_of(user), "id": user["id"], **row})
             rec["drops"] = ([row] + (rec.get("drops") or []))[:30]          # личная история дропов игрока
         del FEED[:-60]
         S["feedV"] += 1
@@ -1373,16 +1528,17 @@ def api_admin():
             for u in USERS.values():
                 inv = u.get("inv") or []
                 rows.append({"id": u["id"], "username": u.get("username"), "seen": u.get("seen", 0), "sus": u.get("sus", 0), "ban": bool(u.get("banned")),
-                             "balance": round(u.get("score", 0) + u.get("grantT", 0) - u.get("grantSeen", 0), 2),
+                             "balance": round(u.get("score", 0), 2), "pend": pend_of(u), "blk": bool(u.get("blocked")),
                              "items": sum(g.get("count", 1) for g in inv), "inv": inv[:6]})
             rows.sort(key=lambda r: r["seen"], reverse=True)
-            return jsonify({"users": rows, "total": len(rows), "closed": META["closed"]})
+            return jsonify({"users": rows, "total": len(rows), "closed": META["closed"], "mode": META["mode"], "text": META["text"]})
         if op == "promo_list":
-            return jsonify({"codes": copy.deepcopy(PROMOS), "closed": META["closed"]})
+            return jsonify({"codes": copy.deepcopy(PROMOS), "closed": META["closed"], "mode": META["mode"], "text": META["text"]})
         if op == "close":
             META["closed"] = not META["closed"]
+            META["mode"], META["text"] = "tech", ""
             mark()
-            return jsonify({"log": "сервер закрыт для всех" if META["closed"] else "сервер открыт", "closed": META["closed"]})
+            return jsonify({"log": "сервер закрыт для всех" if META["closed"] else "сервер открыт", "closed": META["closed"], "mode": META["mode"], "text": META["text"]})
         if op == "clearall":
             for r in USERS.values():
                 r["clearT"], r["inv"] = r.get("clearT", 0) + 1, []
@@ -1584,6 +1740,9 @@ def api_shared():
 
 # ---------- Telegram ----------
 def welcome_payload(chat_id):
+    if META["closed"] and chat_id != OWNER_ID:        # пока игра закрыта, /start показывает причину и новости
+        return {"method": "sendMessage", "chat_id": chat_id, "text": closed_text(),
+                "reply_markup": {"inline_keyboard": [[{"text": "📰 Новости", "url": NEWS_URL}]]}}
     keyboard = {
         "inline_keyboard": [
             [
@@ -1635,6 +1794,14 @@ def process_update(update, welcomed):
             on_inline_query(update["inline_query"])
         elif "chosen_inline_result" in update:
             on_chosen(update["chosen_inline_result"])
+        elif "my_chat_member" in update:
+            m = update["my_chat_member"]
+            st = (m.get("new_chat_member") or {}).get("status")
+            if (m.get("chat") or {}).get("type") == "private" and S["loaded"]:
+                if st == "kicked":
+                    mark_blocked(m["chat"]["id"], True)
+                elif st == "member":
+                    mark_blocked(m["chat"]["id"], False)
     except Exception as e:
         print("handler error:", e)
 
@@ -1708,6 +1875,11 @@ def on_message(msg, welcomed=False):
         if text:
             tg("sendMessage", chat_id=chat_id, text="🚫 Ваш аккаунт заблокирован.")
         return
+    if user.get("id") == OWNER_ID and STOP_PEND.get("mode") and text and (cmd == "/skip" or not text.startswith("/")):
+        if time.time() - STOP_PEND.get("t", 0) < 600:
+            stop_finish(chat_id, "" if cmd == "/skip" else text)
+            return
+        STOP_PEND.clear()
     if cmd == "/start":
         if not welcomed:
             payload = welcome_payload(chat_id)
@@ -1724,7 +1896,7 @@ def on_message(msg, welcomed=False):
         ban_cmd(chat_id, rest, unban=(cmd == "/unban"))
     elif cmd == "/banlist" and user.get("id") == OWNER_ID:
         banlist_cmd(chat_id)
-    elif user.get("id") == OWNER_ID and cmd in ("/help", "/health", "/sus", "/find", "/top", "/log", "/give", "/say", "/sayok", "/saycancel"):
+    elif user.get("id") == OWNER_ID and cmd in ("/help", "/health", "/sus", "/find", "/top", "/log", "/give", "/say", "/sayok", "/saycancel", "/stop", "/run"):
         if cmd == "/saycancel":
             SAY_PENDING["text"] = None
             tg("sendMessage", chat_id=chat_id, text="Рассылка отменена.")
@@ -1733,7 +1905,7 @@ def on_message(msg, welcomed=False):
         else:
             {"/help": lambda: owner_help(chat_id), "/health": lambda: health_cmd(chat_id), "/sus": lambda: sus_cmd(chat_id),
              "/find": lambda: find_cmd(chat_id, rest), "/top": lambda: top_cmd(chat_id), "/log": lambda: log_cmd(chat_id, rest),
-             "/give": lambda: give_cmd(chat_id, rest), "/say": lambda: say_cmd(chat_id, rest), "/sayok": lambda: sayok_cmd(chat_id)}[cmd]()
+             "/give": lambda: give_cmd(chat_id, rest), "/stop": lambda: stop_cmd(chat_id), "/run": lambda: run_cmd(chat_id), "/say": lambda: say_cmd(chat_id, rest), "/sayok": lambda: sayok_cmd(chat_id)}[cmd]()
     elif cmd == "/backup" and user.get("id") == OWNER_ID:
         if S["loaded"]:
             threading.Thread(target=send_backup, args=(chat_id,), daemon=True).start()
@@ -1767,6 +1939,12 @@ def on_callback(q):
             chat = q["message"]["chat"]["id"]
             tg("editMessageReplyMarkup", chat_id=chat, message_id=q["message"]["message_id"], reply_markup={"inline_keyboard": []})
             give_confirm(chat, q["data"] == "giveok")
+        return
+    if q.get("data") in ("stop_tech", "stop_update", "stop_no"):
+        if (q.get("from") or {}).get("id") == OWNER_ID:
+            chat = q["message"]["chat"]["id"]
+            tg("editMessageReplyMarkup", chat_id=chat, message_id=q["message"]["message_id"], reply_markup={"inline_keyboard": []})
+            stop_choose(chat, q["data"])
         return
     if q.get("data") == "promo":
         ask_promo(q["message"]["chat"]["id"])
@@ -1805,7 +1983,7 @@ if __name__ == '__main__':
         http.post(f"{TELEGRAM_API_URL}/setWebhook", json={
             "url": f"{render_url}/{TOKEN}",
             "secret_token": WH_SECRET,
-            "allowed_updates": ["message", "callback_query", "pre_checkout_query", "inline_query", "chosen_inline_result"],
+            "allowed_updates": ["message", "callback_query", "pre_checkout_query", "inline_query", "chosen_inline_result", "my_chat_member"],
         }, timeout=10)
         try:   # кнопка меню чата с ботом тоже открывает игру с адресом бота (?api=...)
             http.post(f"{TELEGRAM_API_URL}/setChatMenuButton", json={"menu_button": {"type": "web_app", "text": "Играть", "web_app": {"url": game_url()}}}, timeout=10)
