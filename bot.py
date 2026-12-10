@@ -1,3 +1,4 @@
+import math
 import os
 import hmac
 import hashlib
@@ -44,6 +45,8 @@ SNAP_KEYS = ("score", "energy", "level", "clicks", "freeAt", "nickAt", "subAt", 
              "inv", "ts", "grantSeen", "tkSeen", "shareSeen", "giftSeen", "resetSeen", "clearSeen")
 
 # ---------- защита: лимиты, каталог предметов, чистка данных, пришедших из игры ----------
+JUMP_SOFT = float(os.environ.get('JUMP_SOFT', '50000'))                # рост богатства выше этого без объяснения в журнале действий — считается подозрительным
+STRIKE_WIN = int(os.environ.get('STRIKE_WIN', '3600'))                   # сек: второе подозрение за это время → заморозка
 JUMP_BLOCK = float(os.environ.get('JUMP_BLOCK', '500000'))             # рост богатства за одну отправку, выше которого (и в 20+ раз) — явная подделка
 JUMP_RATIO = float(os.environ.get('JUMP_RATIO', '20'))
 FREEZE_DELAY = int(os.environ.get('FREEZE_DELAY', '60'))                # через сколько секунд после замечания аккаунт замораживается
@@ -290,7 +293,7 @@ def wealth_after(rec, snap):
 # --- лимиты запросов (на игрока и адрес) ---
 RATE = {"/api/sync": (90, 60), "/api/poll": (40, 60), "/api/promo": (10, 60), "/api/promo/new": (5, 60), "/api/promo/del": (10, 60),
         "/api/drop": (20, 60), "/api/profile": (30, 60), "/api/check": (20, 60), "/api/invoice": (10, 60), "/api/share": (10, 60),
-        "/api/shared": (10, 60)}
+        "/api/shared": (10, 60), "/api/rk/start": (40, 60), "/api/rk/cash": (40, 60), "/api/rk/state": (400, 60)}
 RATE_HITS = {}
 rate_lock = threading.Lock()
 FAILS = {}                              # неверные промокоды: uid -> время попыток
@@ -1247,11 +1250,54 @@ def auth():
     if user["id"] != OWNER_ID and not rate_ok(user["id"], request.path):
         return data, user, (jsonify({"error": "rate"}), 429)
     if META["closed"] and user["id"] != OWNER_ID and request.path not in ("/api/sync", "/api/poll"):
-        return data, user, (jsonify({"error": "closed", "closed": True}), 503)
+        return data, user, (jsonify({"error": "closed", "closed": True, "mode": META["mode"], "text": META["text"]}), 503)
     return data, user, None
 
 
-def start_freeze(rec, old_w, new_w):
+MAXITEM = max([float(v[0]) for v in CATALOG.values()] + [1000.0])
+EV_TX = ("Кейс", "Апгрейд", "Ракета: забрал", "Мины: забрал")      # действия, после которых в инвентаре может появиться предмет
+
+
+def ledger_check(rec, old_w, new_w, data):
+    """Рост богатства должен объясняться журналом действий из этой же отправки. Возвращает причину или None."""
+    gain = new_w - old_w
+    txs = []
+    for e in (data.get("tx") or [])[:60]:
+        try:
+            txs.append((str(e["x"]), float(e["d"])))
+        except Exception:
+            pass
+    strict = RK_STRICT or int(data.get("cv") or 0) >= 2
+    if strict:
+        okm = max([m for t, m in rec.get("rkOk", []) if now_ms() - t < 180000] + [0.0])
+        for x, d in txs:
+            mm = re.match(r"Ракета: забрал.*×(\d+(?:\.\d+)?)", x)
+            if mm and float(mm.group(1)) > okm + 0.011:
+                return f"ракета: забор ×{mm.group(1)} не подтверждён сервером"
+    if gain <= JUMP_SOFT:
+        return None
+    cap = sum(max(d, 0.0) for x, d in txs) + MAXITEM * sum(1 for x, d in txs if x.startswith(EV_TX)) + 5000
+    if gain > cap:
+        return f"рост {nf(gain)} не объяснён журналом (объяснено ≤ {nf(cap)})"
+    return None
+
+
+def strike(rec, old_w, new_w, why):
+    """Подозрение: изменение отклонено (клиент берёт состояние сервера). Первое — предупреждение владельцу; второе за STRIKE_WIN сек — заморозка."""
+    t = now_ms()
+    rec["strk"] = [x for x in rec.get("strk", []) if t - x < STRIKE_WIN * 1000] + [t]
+    uid = rec["id"]
+    if len(rec["strk"]) >= 2:
+        return start_freeze(rec, old_w, new_w, why)
+    rec["sus"], rec["susT"] = rec.get("sus", 0) + 1, t
+    add_log(rec, f"🛑 отклонено: {why}; богатство {old_w:.0f} → {new_w:.0f}", new_w - old_w, src="s")
+    mark()
+    who = f"@{rec.get('username')} ({uid})"
+    return [(OWNER_ID, f"⚠ {who}: изменение отклонено — {why}.\nБыло {nf(old_w)}, прислал {nf(new_w)}. Это первое предупреждение; при повторе за час — заморозка.", False)]
+
+
+
+def start_freeze(rec, old_w, new_w, why=''):
     """Явная подделка: снимок отклонён, через FREEZE_DELAY сек аккаунт замораживается (отмена — /unban ID). Вызывать под state_lock.
     Возвращает список (chat_id, текст, кнопка) для отправки или None, если заморозка уже идёт."""
     uid = rec["id"]
@@ -1262,7 +1308,7 @@ def start_freeze(rec, old_w, new_w):
     FREEZE_PEND[uid] = t
     t.start()
     rec["sus"], rec["susT"] = rec.get("sus", 0) + 1, now_ms()
-    add_log(rec, f"🛑 подделка отклонена: богатство {old_w:.0f} → {new_w:.0f}, заморозка через {FREEZE_DELAY} сек", new_w - old_w, src="s")
+    add_log(rec, f"🛑 повторное подозрение ({why}): богатство {old_w:.0f} → {new_w:.0f}, заморозка через {FREEZE_DELAY} сек", new_w - old_w, src="s")
     mark()
     who = f"@{rec.get('username')} ({uid})"
     return [(OWNER_ID, f"🛑 {who}: было {nf(old_w)}, прислал {nf(new_w)} — отклонено.\nЗаморозка через {FREEZE_DELAY} сек. Отменить: /unban {uid}", False),
@@ -1320,9 +1366,13 @@ def api_sync():
             if any(rec.get(k) != v for k, v in snap.items()):
                 if "score" in snap or "inv" in snap:        # резкий рост богатства — только помечаем для владельца, ничего не откатываем
                     old_w, new_w = wealth(rec), wealth_after(rec, snap)
-                    jump = new_w - old_w > JUMP_BLOCK and new_w > JUMP_RATIO * old_w + 1000      # монеты от бота (grantT) в богатство уже входят — их выдача не считается
-                    if (hard or jump) and user["id"] != OWNER_ID and not rec.get("banned"):
-                        freeze_msgs = start_freeze(rec, old_w, new_w)
+                    why = ledger_check(rec, old_w, new_w, data)
+                    if not why and hard:
+                        why = "предметы вне каталога / слишком дорогие"
+                    if not why and new_w - old_w > JUMP_BLOCK and new_w > JUMP_RATIO * old_w + 1000:
+                        why = "огромный скачок богатства"
+                    if why and user["id"] != OWNER_ID and not rec.get("banned"):
+                        freeze_msgs = strike(rec, old_w, new_w, why)
                         snap.pop("score", None)
                         snap.pop("inv", None)
                         adopt = True
@@ -1359,6 +1409,78 @@ def api_sync():
         kw = {"reply_markup": {"inline_keyboard": [[{"text": "💬 Поддержка", "url": SUPPORT_URL}]]}} if btn else {}
         threading.Thread(target=tg, args=("sendMessage",), kwargs=dict(chat_id=cid, text=txt, **kw), daemon=True).start()
     return jsonify(out)
+
+
+# ---------- РАКЕТА НА СЕРВЕРЕ: когда лопнет, знает только сервер ----------
+RK_K = 0.11                  # множитель = exp(RK_K * секунды), как в игре
+RK_GRACE = 0.5               # допуск на задержку сети, сек
+RK = {}                      # uid -> {"t0", "crash", "dead"}
+RK_STRICT = os.environ.get('RK_STRICT', '0') == '1'     # 1 = требовать подтверждённый серверный забор и от старых версий игры
+
+
+def rk_roll():
+    u = random.random()
+    return min(200.0, max(1.0, math.floor(95 / (1 - u ** 2.6)) / 100))
+
+
+def rk_tcrash(c):
+    return math.log(c) / RK_K if c > 1 else 0.0
+
+
+@app.route('/api/rk/start', methods=['POST'])
+def api_rk_start():
+    data, user, err = auth()
+    if err:
+        return err
+    with state_lock:
+        RK[user["id"]] = {"t0": time.time(), "crash": rk_roll(), "dead": False}
+        if len(RK) > 5000:
+            old = time.time() - 600
+            for k in [k for k, v in RK.items() if v["t0"] < old]:
+                RK.pop(k, None)
+    return jsonify({"ok": True})
+
+
+@app.route('/api/rk/state', methods=['POST'])
+def api_rk_state():
+    data, user, err = auth()
+    if err:
+        return err
+    with state_lock:
+        tk = RK.get(user["id"])
+        if not tk:
+            return jsonify({"gone": True})
+        if tk["dead"] or time.time() - tk["t0"] >= rk_tcrash(tk["crash"]):
+            tk["dead"] = True
+            RK.pop(user["id"], None)
+            return jsonify({"crashed": True, "crashAt": tk["crash"]})
+    return jsonify({"crashed": False})
+
+
+@app.route('/api/rk/cash', methods=['POST'])
+def api_rk_cash():
+    data, user, err = auth()
+    if err:
+        return err
+    try:
+        m = float(data.get("m"))
+    except Exception:
+        return jsonify({"error": "bad"}), 400
+    with state_lock:
+        tk = RK.get(user["id"])
+        if not tk:
+            return jsonify({"gone": True})
+        el = time.time() - tk["t0"]
+        if tk["dead"] or el > rk_tcrash(tk["crash"]) + RK_GRACE or m > tk["crash"] + 1e-9:
+            RK.pop(user["id"], None)
+            return jsonify({"crashed": True, "crashAt": tk["crash"]})
+        m = max(1.0, min(m, math.exp(RK_K * (el + RK_GRACE)), tk["crash"], 200.0))
+        RK.pop(user["id"], None)
+        rec = get_rec(user)
+        rec.setdefault("rkOk", []).append([now_ms(), round(m, 3)])
+        del rec["rkOk"][:-5]
+    return jsonify({"ok": True, "m": round(m, 2)})
+
 
 
 @app.route('/api/poll', methods=['POST'])
@@ -1875,6 +1997,9 @@ def on_message(msg, welcomed=False):
         if text:
             tg("sendMessage", chat_id=chat_id, text="🚫 Ваш аккаунт заблокирован.")
         return
+    if META["closed"] and user.get("id") != OWNER_ID and cmd != "/start" and text:
+        tg("sendMessage", chat_id=chat_id, text=closed_text())      # пока закрыто — на любое сообщение отвечаем причиной
+        return
     if user.get("id") == OWNER_ID and STOP_PEND.get("mode") and text and (cmd == "/skip" or not text.startswith("/")):
         if time.time() - STOP_PEND.get("t", 0) < 600:
             stop_finish(chat_id, "" if cmd == "/skip" else text)
@@ -1933,6 +2058,13 @@ def on_chosen(c):
 
 
 def on_callback(q):
+    if META["closed"] and (q.get("from") or {}).get("id") != OWNER_ID:
+        tg("answerCallbackQuery", callback_query_id=q["id"], text="🔒 Бот закрыт на тех. работы", show_alert=True)
+        try:
+            tg("sendMessage", chat_id=q["message"]["chat"]["id"], text=closed_text())
+        except Exception:
+            pass
+        return
     tg("answerCallbackQuery", callback_query_id=q["id"])
     if q.get("data") in ("giveok", "giveno"):
         if (q.get("from") or {}).get("id") == OWNER_ID:
